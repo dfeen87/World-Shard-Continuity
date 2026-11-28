@@ -16,6 +16,7 @@ This repository defines how players, assets, and economies move safely and deter
 ## Table of Contents
 
 - [At a Glance](#at-a-glance)
+- [Game Domains](#game-domains)
 - [What's New in 4.1.0](#whats-new-in-410)
 - [Why This Exists](#why-this-exists)
 - [What This Repo Provides](#what-this-repo-provides)
@@ -44,15 +45,30 @@ This repository defines how players, assets, and economies move safely and deter
 
 ## At a Glance
 
-| Need | Start here | Executable proof |
+| Need | Start here | Reference evidence |
 |---|---|---|
+| Design continuity for a particular game domain | [Domain directory](domains/README.md) and [maturity registry](domains/DOMAIN_REGISTRY.md) | Specifications and linked existing reference tests; see each domain's scope |
 | Design a safe world or shard handoff | [`contracts/world-transition.contract.md`](contracts/world-transition.contract.md) and [`reference-architectures/`](reference-architectures/) | `npm run sim:all` |
 | Preserve identity and ownership | [`contracts/identity-persistence.contract.md`](contracts/identity-persistence.contract.md) and [`contracts/economy-persistence.contract.md`](contracts/economy-persistence.contract.md) | `npm run test` |
 | Validate continuity records | [`schemas/`](schemas/) and [`docs/schema-usage-and-adaptation.md`](docs/schema-usage-and-adaptation.md) | `npm run validate -- --root examples/fixtures` |
 | Search or visualize fixture relationships | `src/continuity/` and `tools/viewer/` | `npm run search -- <query>` / `npm run graph -- --out continuity-graph.json` |
 | Reconcile events across simulation domains | `src/ontology/`, `src/gateway/`, and `src/worldshards/hybrid/` | Hybrid contract tests under `tests/hybrid/` |
 
-The Markdown contracts explain the guarantees, the TypeScript implementation makes the lifecycle concrete, and the tests and simulations demonstrate the invariants. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
+The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
+
+## Game Domains
+
+The root [`domains/`](domains/README.md) directory organizes continuity requirements by application: Life Simulation, Action Simulation, Tactical Multiplayer, Open World, Collectible Cards, Racing, and Narrative Adventure.
+
+At Phase 1, all seven are **D1 — Specified** under the [domain maturity standard](domains/DOMAIN_STANDARD.md). Life Simulation and Action Simulation have existing executable hybrid slices; the others map proposed domain-specific requirements to the shared infrastructure and guidance. The [registry](domains/DOMAIN_REGISTRY.md) identifies each domain's current capabilities, evidence and missing implementation. A specification is not an operational game, runtime plug-in or production-readiness claim.
+
+- [Domain standard](domains/DOMAIN_STANDARD.md): shared invariants, authority, maturity and validation gates.
+- [Domain template](domains/DOMAIN_TEMPLATE.md): consistent contribution and evidence requirements.
+- [Baseline audit](docs/domain-architecture-baseline.md): exact repository evidence, validation results and deferred runtime concerns.
+- [Cross-domain event evolution](docs/cross-domain-event-evolution.md): a backward-compatible proposal for extending the existing two-domain ontology.
+- [Future roadmap](docs/future-roadmap.md): staged adapter validation and independent original playable demonstrations.
+
+Phase 1 adds documentation around the existing `src/` runtime; it does not change package 4.1.0, schemas or APIs. Future executable adapters may be introduced under `src/domains/` only after separate contract and compatibility review. Domains may compose within a game or world without overriding the shared identity, ownership, economic or transition authorities.
 
 ## What's New in 4.1.0
 
@@ -94,7 +110,7 @@ This repository exists to solve that problem at the architectural level.
 
 ### 1. Transition Reference Architectures
 
-Production-grade patterns for every major player transition:
+Engine-agnostic reference patterns for major player transitions:
 
 * **Airport Terminal Transition** — Scheduled, diegetic world travel
 * **Instance Gate Transition** — Short-lived, scoped instancing (dungeons, interiors, missions)
@@ -120,7 +136,7 @@ A real execution model, not pseudocode:
 * Audit-first design
 * Explicit begin / confirm / rollback semantics
 
-This is how transitions behave in reality, under retries and failures.
+The reference exposes lifecycle behavior under the covered retry and failure scenarios. Deployment-specific authority, persistence and recovery must meet the contracts independently.
 
 ### 3. Controllers & Routing
 
@@ -129,7 +145,7 @@ This is how transitions behave in reality, under retries and failures.
 * A unified `executeTransition()` API
 * Hooks for telemetry and policy enforcement
 
-The architecture scales horizontally, not via special cases.
+The controller registry separates routing from individual transition implementations. Distributed scaling remains a deployment and validation concern.
 
 ### 4. Multi-Layer Idempotency (This Matters)
 
@@ -148,11 +164,11 @@ Plus:
 * replay metrics
 * persistence adapter skeletons
 
-Retries are not a problem here — they are first-class citizens.
+Retries are first-class design concerns. The existing request cache, mutation and escrow references cover selected cases; see the [baseline audit](docs/domain-architecture-baseline.md) for unresolved concurrency and delayed-replay cases.
 
-### 5. Proof via Simulation
+### 5. Evidence via Simulation
 
-This repo does not ask for trust — it demonstrates invariants.
+The runnable shared simulations demonstrate specific continuity behaviors.
 
 Runnable simulations show:
 
@@ -163,10 +179,10 @@ Runnable simulations show:
 * escrow lock / release behavior
 * TTL expiration
 
-To see the core guarantees in action:
+To exercise the quick reference simulations:
 
 ```bash
-npm install
+npm ci
 npm run build
 npm run sim:quick
 ```
@@ -231,7 +247,7 @@ Clone the repository and install dependencies:
 ```bash
 git clone https://github.com/dfeen87/World-Shard-Continuity.git
 cd World-Shard-Continuity
-npm install
+npm ci
 npm run build
 ```
 
@@ -240,7 +256,7 @@ npm run build
 Run simulations to see retry-safe transitions in action:
 
 ```bash
-npm run sim:all     # full behavioral confidence run
+npm run sim:all     # four configured transition/idempotency simulations
 ```
 
 To run all CI checks locally:
@@ -265,6 +281,8 @@ All runtime commands consume compiled output, so run `npm run build` first (or u
 | `npm run sim:all` | Run instance, matchmaking, and idempotency simulations. |
 | `npm test` | Run the Node.js contract and unit tests. |
 | `npm run ci` | Run the complete local CI sequence. |
+
+The [separate adversarial harness](sim/adversarial/README.md) and legacy examples are not part of `npm run sim:all`; their current baseline results are recorded in the [audit](docs/domain-architecture-baseline.md).
 
 ## Continuity Validation
 
@@ -421,14 +439,14 @@ Open `tools/viewer/index.html` in a browser and load an exported `continuity-gra
 
 The hybrid modules model continuity between `LifeSim` and `ActionSim` domains without coupling the core contracts to a game engine:
 
-- `UnifiedEvent` normalizes domain-specific events into a shared envelope.
+- `UnifiedEvent` normalizes LifeSim/ActionSim events into a shared envelope.
 - `CrossShardIdentityToken` carries a stable actor identity and records migrations.
 - `ProceduralMeshTranslator` maps supported asset categories and applies explicit fallbacks for unknown categories.
 - `InterShardGateway` validates identity/source state, translates assets, hashes the target snapshot, and records the handoff.
 - `HybridWorldShard` maintains actor state and supports bounded, deterministic event replay with per-step hashes.
 - `ShardOrchestrator` advances registered shards on a shared logical clock.
 
-These modules are reference implementations. The gateway uses in-memory ledgers and process-local objects; production adopters must provide durable authority, authentication, transactional persistence, and transport appropriate to their environment.
+These modules are reference implementations. The gateway uses in-memory ledgers and process-local objects, separate from the authoritative transition FSM. The event model accepts only `LifeSim` and `ActionSim`; use explicit event IDs for reproducible translation and fixed ordered inputs for replay. Existing ingestion does not establish durable event deduplication or ownership authority. Production adopters must provide durable authority, authentication, transactional persistence, and transport appropriate to their environment. See [cross-domain event evolution](docs/cross-domain-event-evolution.md) for the deferred extension and retry-safety concerns.
 
 ### Minimal Deterministic Replay
 
@@ -461,11 +479,26 @@ World-Shard-Continuity/
 │   ├── economy-persistence.contract.md
 │   ├── identity-persistence.contract.md
 │   └── world-transition.contract.md
+├── domains/                # Application specifications (documentation only)
+│   ├── README.md
+│   ├── DOMAIN_STANDARD.md
+│   ├── DOMAIN_REGISTRY.md
+│   ├── DOMAIN_TEMPLATE.md
+│   ├── life_simulation/README.md
+│   ├── action_simulation/README.md
+│   ├── tactical_multiplayer/README.md
+│   ├── open_world/README.md
+│   ├── collectible_cards/README.md
+│   ├── racing/README.md
+│   └── narrative_adventure/README.md
 ├── docs/                   # Architecture and design documentation
 │   ├── design-principles.md
 │   ├── how-to-read-this-repo.md
 │   ├── identity-and-asset-continuity.md
 │   ├── economy-continuity.md
+│   ├── domain-architecture-baseline.md
+│   ├── cross-domain-event-evolution.md
+│   ├── future-roadmap.md
 │   └── narrative-timeline-layering.md
 ├── examples/               # Example fixtures and demonstrations
 │   ├── fixtures/
@@ -473,7 +506,7 @@ World-Shard-Continuity/
 │   │   ├── player-identity/
 │   │   └── world-shard/
 │   └── engine-agnostic.md
-├── reference-architectures/ # Production-grade transition patterns
+├── reference-architectures/ # Engine-agnostic transition patterns
 │   ├── airport-terminal-transition.md
 │   ├── instance-gate-transition.md
 │   ├── matchmaking-queue-transition.md
@@ -481,7 +514,9 @@ World-Shard-Continuity/
 │   └── world-sunsetting-migration.md
 ├── schemas/                # JSON schemas for persistence
 │   ├── asset-ownership.schema.json
+│   ├── economic-event.schema.json
 │   ├── player-identity.schema.json
+│   ├── transition-outcome.schema.json
 │   └── world-shard.schema.json
 ├── src/                    # Core implementation
 │   ├── continuity/         # Validation, search indexing, graph building
@@ -490,7 +525,9 @@ World-Shard-Continuity/
 │   ├── economy/            # Ledger, escrow, and economic events
 │   ├── identity/           # Identity persistence and cross-shard tokens
 │   ├── ontology/           # Cross-domain unified event model
+│   ├── assets/             # Domain asset representations
 │   ├── gateway/            # Hybrid inter-shard handoff
+│   ├── world/              # Metadata and expansion contract placeholders
 │   ├── worldshards/hybrid/ # Deterministic hybrid shard and replay
 │   ├── simulation/         # Shared-clock shard orchestration
 │   ├── cli/                # validate/search/graph commands
@@ -509,6 +546,9 @@ For a complete guide on how to navigate this repository, see [docs/how-to-read-t
 This repository includes formal contracts and guidance documents that define
 system-level guarantees beyond individual transition patterns.
 
+- **[Identity Persistence Contract](contracts/identity-persistence.contract.md)** —
+  Defines globally stable identity, authority, validated mutations and scoped recovery.
+
 - **World Transition Contract**  
   (`contracts/world-transition.contract.md`)  
   Defines authoritative rules for identity, asset, and economy continuity across
@@ -524,8 +564,7 @@ system-level guarantees beyond individual transition patterns.
   Describes how narrative state can be layered on top of shard and world continuity
   without violating authority boundaries or persistence guarantees.
 
-These documents are normative and intended to guide implementation,
-verification, and long-term evolution of continuity-safe systems.
+The identity, economy and transition contracts are normative. The narrative document provides layering guidance that must preserve those requirements. Domain specifications apply these principles without altering the contracts.
 
 ## API Documentation
 
@@ -534,6 +573,8 @@ verification, and long-term evolution of continuity-safe systems.
 - **[Design Principles](docs/design-principles.md)** - Foundational architectural principles
 - **[Problem Space](docs/problem-space.md)** - Understanding continuity challenges
 - **[How to Read This Repo](docs/how-to-read-this-repo.md)** - Navigation guide
+- **[Domain Architecture](domains/README.md)** - Application boundaries, maturity and existing evidence
+- **[Future Roadmap](docs/future-roadmap.md)** - Proposed implementation and demonstration milestones
 - **[Versioning & Compatibility](docs/versioning-and-compatibility.md)** - Evolution and compatibility rules
 
 ### Continuity Layers
@@ -573,27 +614,25 @@ Contributions are welcome! This project values:
 
 ### How to Contribute
 
-1. **Read the documentation** - Start with [docs/how-to-read-this-repo.md](docs/how-to-read-this-repo.md)
+1. **Read the documentation** - Start with [docs/how-to-read-this-repo.md](docs/how-to-read-this-repo.md) and select a [domain](domains/README.md) when applicable.
 2. **Understand the contracts** - Review the normative contracts in [contracts/](contracts/)
-3. **Run the test suite** - Ensure `npm run ci` passes before making changes
+3. **Establish a baseline** - Synchronize `main`, run the existing checks and separately record any pre-existing failures
 4. **Keep changes minimal** - Surgical precision over sweeping refactors
-5. **Update documentation** - If you change contracts or patterns, update related docs
+5. **Update documentation** - Use the [domain template](domains/DOMAIN_TEMPLATE.md), evidence and registry when proposing or promoting a domain; follow [CONTRIBUTING.md](CONTRIBUTING.md) for scope and review requirements.
 
 ### Before Submitting
 
 ```bash
-npm run typecheck  # Verify TypeScript types
-npm run build      # Ensure clean build
-npm run test       # Run contract tests
-npm run validate -- --root examples/fixtures
-npm run sim:all    # Validate simulations
+npm ci
+npm run ci
+npm run validate -- --root examples/fixtures --json
 ```
 
 Questions or proposals? Open an issue to discuss before implementing.
 
 ## Continuous Integration
 
-GitHub Actions and `npm run ci` use the same verification sequence: type-check, clean build, fixture validation, all transition simulations, and the complete test suite. Run `npm ci` followed by `npm run ci` to reproduce that sequence from a locked dependency graph.
+The [CI workflow](.github/workflows/ci.yml) uses Node.js 20 and runs type-check, clean build, fixture validation, the four configured `sim:all` simulations and the test suite. Run `npm ci` followed by `npm run ci` to reproduce that sequence from the locked dependency graph. The separate [Continuity Validation workflow](.github/workflows/continuity-validation.yml) builds and runs `npm run validate -- --root examples/fixtures --json`. The optional adversarial harness and additional examples have separate baseline observations; see the [audit](docs/domain-architecture-baseline.md). Shared CI does not by itself establish D3 domain maturity.
 
 ## Versioning Philosophy
 
