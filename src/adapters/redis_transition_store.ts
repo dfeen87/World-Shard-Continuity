@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { ConflictError, NotFoundError } from "../core/errors.js";
 import { TransitionStore } from "../core/transition/transition_store.js";
 import { ShardTransition } from "../core/transition/types.js";
+import { assertRetainedIntent, transitionChangeIds } from "../core/transition/store_integrity.js";
 
 /**
  * RedisTransitionStore
@@ -39,18 +40,21 @@ interface StoredTransition {
 
 const PUT_SCRIPT = `
   local transitionKey = KEYS[1]
-  local changeKey = KEYS[2]
   local value = ARGV[1]
   local transitionId = ARGV[2]
   if redis.call("exists", transitionKey) == 1 then
     return "CONFLICT_TRANSITION"
   end
-  local existing = redis.call("get", changeKey)
-  if existing and existing ~= transitionId then
-    return "CONFLICT_CHANGE"
+  for i = 2, #KEYS do
+    local existing = redis.call("get", KEYS[i])
+    if existing and existing ~= transitionId then
+      return "CONFLICT_CHANGE"
+    end
   end
   redis.call("set", transitionKey, value)
-  redis.call("set", changeKey, transitionId)
+  for i = 2, #KEYS do
+    redis.call("set", KEYS[i], transitionId)
+  end
   return "OK"
 `;
 
@@ -104,9 +108,11 @@ export class RedisTransitionStore implements TransitionStore {
   }
 
   async put(t: ShardTransition): Promise<void> {
+    // Keep a single snapshot throughout the asynchronous persistence path.
+    t = structuredClone(t);
     const payload = this.serialize({ version: 1, transition: t });
     const result = await this.client.eval(PUT_SCRIPT, {
-      keys: [this.transitionKey(t.transition_id), this.changeKey(t.change_id_prepare)],
+      keys: [this.transitionKey(t.transition_id), ...this.changeKeys(t)],
       arguments: [payload, t.transition_id]
     });
 
@@ -122,7 +128,7 @@ export class RedisTransitionStore implements TransitionStore {
       throw new ConflictError("Failed to write transition.", { result });
     }
 
-    await this.setEscrowExpiry(t);
+    await this.updateEscrowExpiry(t);
   }
 
   async update(id: string, fn: (cur: ShardTransition) => ShardTransition): Promise<ShardTransition> {
@@ -131,11 +137,10 @@ export class RedisTransitionStore implements TransitionStore {
       if (!raw) throw new NotFoundError("Transition not found.", { transition_id: id });
 
       const current = this.deserialize(raw);
-      const next = fn(current.transition);
-      if (next.transition_id !== id) throw new ConflictError("Transition ID is immutable.");
+      const next = structuredClone(fn(structuredClone(current.transition)));
+      assertRetainedIntent(current.transition, next);
       const payload = this.serialize({ version: current.version + 1, transition: next });
       const changeKeys = this.changeKeys(next);
-      if (new Set(changeKeys).size !== changeKeys.length) throw new ConflictError("Change ID cannot identify multiple operations.");
 
       const result = await this.client.eval(UPDATE_SCRIPT, {
         keys: [this.transitionKey(id), ...changeKeys],
@@ -167,7 +172,11 @@ export class RedisTransitionStore implements TransitionStore {
   async findByChangeId(changeId: string): Promise<ShardTransition | null> {
     const transitionId = await this.client.get(this.changeKey(changeId));
     if (!transitionId) return null;
-    return this.get(transitionId);
+    const record = await this.get(transitionId);
+    if (!record || ![record.change_id_prepare, record.change_id_commit, record.change_id_confirm, record.change_id_rollback].includes(changeId)) {
+      throw new ConflictError("Change ID index does not resolve to its recorded operation; reconciliation required.", { change_id: changeId, reconciliation_required: true });
+    }
+    return record;
   }
 
   private transitionKey(id: string): string {
@@ -183,14 +192,7 @@ export class RedisTransitionStore implements TransitionStore {
   }
 
   private changeKeys(transition: ShardTransition): string[] {
-    return [
-      transition.change_id_prepare,
-      transition.change_id_commit,
-      transition.change_id_confirm,
-      transition.change_id_rollback
-    ]
-      .filter((value): value is string => Boolean(value))
-      .map((changeId) => this.changeKey(changeId));
+    return transitionChangeIds(transition).map(changeId => this.changeKey(changeId));
   }
 
   private serialize(value: StoredTransition): string {

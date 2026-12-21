@@ -2,6 +2,8 @@
 
 **2026-12-21.** Follow-up to [Phase 1's release qualification record](domain-release-qualification.md), based on its checkpoint `a4354c288888930b68752ee81e155d84fbc96c0e`. This is a bounded reference implementation and qualification, not a release, distributed transaction protocol, or domain adapter.
 
+The subsequent [Phase 2A.1 reconciliation](lifecycle-reconciliation.md) records additional corrections and tests; this Phase 2A checkpoint remains a historical record.
+
 ## Implementation boundary
 
 - A process-local FIFO operation queue is shared by FSM instances using the **same TransitionStore object**. The reference assumes a common escrow authority and operations that do not re-enter the FSM from its store or audit callbacks. The queue serializes admission, escrow work, mutation and audit; it is not a cross-process lock or a performance claim.

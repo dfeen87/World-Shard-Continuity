@@ -40,16 +40,18 @@ class FakeRedisClient implements RedisLikeClient {
   ): Promise<string> {
     if (options.arguments.length === 2) {
       const transitionKey = options.keys[0];
-      const changeKey = options.keys[1];
-      if (!transitionKey || !changeKey) return "UNSUPPORTED";
+      const changeKeys = options.keys.slice(1);
+      if (!transitionKey || !changeKeys.length) return "UNSUPPORTED";
       const value = options.arguments[0];
       const transitionId = options.arguments[1];
       if (!value || !transitionId) return "UNSUPPORTED";
       if (this.data.has(transitionKey)) return "CONFLICT_TRANSITION";
-      const existing = this.data.get(changeKey);
-      if (existing && existing !== transitionId) return "CONFLICT_CHANGE";
+      for (const changeKey of changeKeys) {
+        const existing = this.data.get(changeKey);
+        if (existing && existing !== transitionId) return "CONFLICT_CHANGE";
+      }
       this.data.set(transitionKey, value);
-      this.data.set(changeKey, transitionId);
+      for (const changeKey of changeKeys) this.data.set(changeKey, transitionId);
       return "OK";
     }
 

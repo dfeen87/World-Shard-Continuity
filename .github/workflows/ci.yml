@@ -18,7 +18,7 @@ jobs:
           node-version: 20
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
@@ -34,3 +34,13 @@ jobs:
 
       - name: Run tests
         run: npm run test
+
+      - name: Install Redis integration test binaries
+        run: |
+          if ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends redis-server redis-tools
+          fi
+
+      - name: Real Redis store integration (disposable Unix socket)
+        run: npm run sim:redis-smoke

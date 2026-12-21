@@ -132,7 +132,15 @@ export class ShardTransitionFSM {
     if (!pending) return;
     // Keep the same audit event on a failed acknowledgement. Exactly-once
     // delivery still requires an idempotent sink/durable outbox.
-    await this.deps.audit.record(pending.event);
+    try {
+      // An observer must not mutate the retained event used for a retry.
+      await this.deps.audit.record(structuredClone(pending.event));
+    } catch (error) {
+      throw new ConflictError(`Audit acknowledgement unconfirmed: ${error instanceof Error ? error.message : String(error)}`, {
+        reconciliation_required: true, stage: "audit", change_id: pending.changeId,
+        transition_id: pending.transition.transition_id
+      });
+    }
     this.scope.pending.delete(pending.changeId);
   }
 
@@ -193,9 +201,11 @@ export class ShardTransitionFSM {
           await this.deps.escrow.lock(identity_id, assets, pending.transition.transition_id);
           pending.escrowReady = true;
         } catch (err) {
-          // EscrowService compensates completed holds where possible.
-          // Ambiguous ledger failures require external reconciliation.
-          this.scope.pending.delete(change_id);
+          // Drop only a known failed/compensated operation. Ambiguous holds
+          // and failed compensation keep this intent and its assets reserved.
+          if (!(err instanceof ConflictError && err.details?.reconciliation_required === true)) {
+            this.scope.pending.delete(change_id);
+          }
           throw err;
         }
       }

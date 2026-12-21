@@ -10,11 +10,12 @@ export class InMemoryEconomyLedger implements EconomyLedger {
 
   seed(asset: AssetOwnershipRecord): void {
     if (this.map.has(asset.asset_id)) throw new ConflictError("Asset already exists.", { asset_id: asset.asset_id });
-    this.map.set(asset.asset_id, asset);
+    this.map.set(asset.asset_id, structuredClone(asset));
   }
 
   async get(assetId: string): Promise<AssetOwnershipRecord | null> {
-    return this.map.get(assetId) ?? null;
+    const record = this.map.get(assetId);
+    return record ? structuredClone(record) : null;
   }
 
   async mutate(
@@ -25,9 +26,10 @@ export class InMemoryEconomyLedger implements EconomyLedger {
     const cur = this.map.get(assetId);
     if (!cur) throw new NotFoundError("Asset not found.", { asset_id: assetId });
 
-    if (cur.audit.last_change_id === changeId) return cur; // idempotent
+    if (cur.audit.last_change_id === changeId) return structuredClone(cur); // idempotent
 
-    const next = fn(cur);
+    const next = structuredClone(fn(structuredClone(cur)));
+    if (next.asset_id !== assetId) throw new ConflictError("Asset ID is immutable.");
     next.lifecycle.updated_at = nowIso();
     next.audit.last_change_id = changeId;
     next.audit.last_changed_at = nowIso();
@@ -36,7 +38,7 @@ export class InMemoryEconomyLedger implements EconomyLedger {
     const currentVersion = cur.integrity.version ?? 0;
     next.integrity.version = currentVersion + 1;
 
-    this.map.set(assetId, next);
-    return next;
+    this.map.set(assetId, structuredClone(next));
+    return structuredClone(next);
   }
 }
