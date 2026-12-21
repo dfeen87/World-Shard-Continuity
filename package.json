@@ -29,7 +29,9 @@
     "sim:idemp:mm": "node dist/examples/simulate_request_idempotency_matchmaking.js",
     "sim:idemp": "npm run sim:idemp:instance && npm run sim:idemp:mm",
     "sim:quick": "npm run sim:idemp",
-    "sim:all": "npm run sim:instance && npm run sim:mm && npm run sim:idemp",
+    "sim:airport": "node dist/examples/simulate_airport_transition.js",
+    "sim:adversarial": "node --loader ts-node/esm/transpile-only sim/adversarial/index.ts",
+    "sim:all": "npm run sim:instance && npm run sim:mm && npm run sim:idemp && npm run sim:airport",
     "test": "node --test --loader ts-node/esm/transpile-only tests/**/*.test.ts",
     "ci": "npm run typecheck && npm run build && npm run fixtures:validate && npm run sim:all && npm run test"
   },

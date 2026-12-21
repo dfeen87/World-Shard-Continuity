@@ -54,7 +54,7 @@ This repository defines how players, assets, and economies move safely and deter
 | Search or visualize fixture relationships | `src/continuity/` and `tools/viewer/` | `npm run search -- <query>` / `npm run graph -- --out continuity-graph.json` |
 | Reconcile events across simulation domains | `src/ontology/`, `src/gateway/`, and `src/worldshards/hybrid/` | Hybrid contract tests under `tests/hybrid/` |
 
-The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. The [release qualification gate](docs/domain-release-qualification.md) records known runtime gaps, including competing terminal lifecycle outcomes; green standard CI is not evidence that these are resolved. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
+The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. The [release qualification gate](docs/domain-release-qualification.md) records known runtime gaps, including competing terminal lifecycle outcomes; green standard CI alone was not evidence that these were resolved. See the [Phase 2A reference qualification](docs/shared-lifecycle-qualification.md) for the bounded corrections, additional regressions and remaining recovery limitations. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
 
 ## Game Domains
 
@@ -256,7 +256,7 @@ npm run build
 Run simulations to see retry-safe transitions in action:
 
 ```bash
-npm run sim:all     # four configured transition/idempotency simulations
+npm run sim:all     # five configured transition/idempotency simulations
 ```
 
 To run all CI checks locally:
@@ -278,11 +278,12 @@ All runtime commands consume compiled output, so run `npm run build` first (or u
 | `npm run graph -- --out <file>` | Export the continuity relationship graph. |
 | `npm run fixtures:validate` | Validate the repository's example fixtures. |
 | `npm run sim:quick` | Run the request-idempotency simulations. |
-| `npm run sim:all` | Run instance, matchmaking, and idempotency simulations. |
+| `npm run sim:all` | Run instance, matchmaking, idempotency and airport simulations. |
+| `npm run sim:adversarial` | Run all eight reference adversarial case/store pairs independently of the test suite. |
 | `npm test` | Run the Node.js contract and unit tests. |
 | `npm run ci` | Run the complete local CI sequence. |
 
-The [separate adversarial harness](sim/adversarial/README.md) and legacy examples are not part of `npm run sim:all`; their current baseline results are recorded in the [audit](docs/domain-architecture-baseline.md).
+The [adversarial harness](sim/adversarial/README.md) is available as a standalone command and each scenario/store pair also runs through the standard test suite. Historical failures are retained in the [baseline audit](docs/domain-architecture-baseline.md); the [Phase 2A qualification](docs/shared-lifecycle-qualification.md) records corrected scope and evidence.
 
 ## Continuity Validation
 
@@ -632,7 +633,7 @@ Questions or proposals? Open an issue to discuss before implementing.
 
 ## Continuous Integration
 
-The [CI workflow](.github/workflows/ci.yml) uses Node.js 20 and runs type-check, clean build, fixture validation, the four configured `sim:all` simulations and the test suite. Run `npm ci` followed by `npm run ci` to reproduce that sequence from the locked dependency graph. The separate [Continuity Validation workflow](.github/workflows/continuity-validation.yml) builds and runs `npm run validate -- --root examples/fixtures --json`. The optional adversarial harness and additional examples have separate baseline observations; see the [audit](docs/domain-architecture-baseline.md). Shared CI does not by itself establish D3 domain maturity.
+The [CI workflow](.github/workflows/ci.yml) uses Node.js 20 and runs type-check, clean build, fixture validation, the five configured `sim:all` simulations and the test suite (including adversarial scenarios). Run `npm ci` followed by `npm run ci` to reproduce that sequence from the locked dependency graph. The separate [Continuity Validation workflow](.github/workflows/continuity-validation.yml) builds and runs `npm run validate -- --root examples/fixtures --json`. The standalone adversarial runner provides another way to exercise the same synthetic scenario pairs; see the [Phase 2A qualification](docs/shared-lifecycle-qualification.md) and historical [audit](docs/domain-architecture-baseline.md). Shared CI does not by itself establish D3 domain maturity.
 
 ## Versioning Philosophy
 

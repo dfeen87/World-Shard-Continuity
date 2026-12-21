@@ -132,8 +132,10 @@ export class RedisTransitionStore implements TransitionStore {
 
       const current = this.deserialize(raw);
       const next = fn(current.transition);
+      if (next.transition_id !== id) throw new ConflictError("Transition ID is immutable.");
       const payload = this.serialize({ version: current.version + 1, transition: next });
       const changeKeys = this.changeKeys(next);
+      if (new Set(changeKeys).size !== changeKeys.length) throw new ConflictError("Change ID cannot identify multiple operations.");
 
       const result = await this.client.eval(UPDATE_SCRIPT, {
         keys: [this.transitionKey(id), ...changeKeys],

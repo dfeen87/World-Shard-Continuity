@@ -9,7 +9,9 @@ import { EscrowRecord } from "./types.js";
 export class EscrowService {
   private escrows = new Map<string, EscrowRecord>();
   private assetToEscrow = new Map<string, string>();
-  private transitionToAssets = new Map<string, string[]>();
+  // Remember the actual hold identities, not only asset IDs: a later
+  // operation can acquire the same asset after a partial release.
+  private transitionToHolds = new Map<string, { ownerId: string; assetIds: string[]; escrowIds: string[] }>();
 
   constructor(private ledger: EconomyLedger) {}
 
@@ -17,40 +19,20 @@ export class EscrowService {
     if (!ownerId) throw new SecurityError("Owner id required for escrow lock.");
     if (!changeId) throw new ConflictError("changeId required for escrow lock.");
 
-    if (this.transitionToAssets.has(changeId)) {
-      const existingAssets = this.transitionToAssets.get(changeId)!;
-      const requestedAssets = new Set(assetIds);
-      const same =
-        existingAssets.length === assetIds.length &&
-        existingAssets.every((assetId) => requestedAssets.has(assetId));
-      if (!same) {
-        throw new ConflictError("Escrow lock already recorded with different assets.", {
-          change_id: changeId,
-          existing_assets: existingAssets,
-          requested_assets: assetIds
-        });
-      }
-
-      const records: EscrowRecord[] = [];
-      for (const assetId of existingAssets) {
-        const escrowId = this.assetToEscrow.get(assetId);
-        if (!escrowId) {
-          throw new ConflictError("Asset escrow missing during idempotent lock replay.", {
-            asset_id: assetId,
-            change_id: changeId
-          });
-        }
-        const escrow = this.escrows.get(escrowId);
-        if (!escrow) {
-          throw new ConflictError("Escrow record missing during idempotent lock replay.", {
-            asset_id: assetId,
-            escrow_id: escrowId,
-            change_id: changeId
-          });
-        }
-        records.push(escrow);
-      }
-      return records;
+    if (new Set(assetIds).size !== assetIds.length) {
+      throw new ConflictError("Duplicate asset IDs in escrow request.");
+    }
+    const existing = this.transitionToHolds.get(changeId);
+    if (existing) {
+      const same = existing.ownerId === ownerId &&
+        existing.assetIds.length === assetIds.length &&
+        existing.assetIds.every(id => assetIds.includes(id));
+      if (!same) throw new ConflictError("Escrow lock already recorded with different intent.", { change_id: changeId });
+      return existing.escrowIds.map(id => {
+        const record = this.escrows.get(id);
+        if (!record) throw new ConflictError("Escrow record missing during replay.", { escrow_id: id });
+        return record;
+      });
     }
 
     const held: EscrowRecord[] = [];
@@ -58,7 +40,7 @@ export class EscrowService {
       for (const assetId of assetIds) {
         held.push(await this.holdAsset(assetId, ownerId, changeId));
       }
-      this.transitionToAssets.set(changeId, [...assetIds]);
+      this.transitionToHolds.set(changeId, { ownerId, assetIds: [...assetIds], escrowIds: held.map(record => record.escrow_id) });
       return held;
     } catch (err) {
       await Promise.allSettled(
@@ -68,18 +50,36 @@ export class EscrowService {
     }
   }
 
-  async release(ownerId: string, changeId: string): Promise<EscrowRecord[]> {
+  async release(ownerId: string, changeId: string, expectedAssets?: readonly string[]): Promise<EscrowRecord[]> {
     if (!ownerId) throw new SecurityError("Owner id required for escrow release.");
     if (!changeId) throw new ConflictError("changeId required for escrow release.");
 
-    const assetIds = this.transitionToAssets.get(changeId) ?? [];
+    const intent = this.transitionToHolds.get(changeId);
+    if (!intent) {
+      if (expectedAssets?.length) throw new ConflictError("Expected escrow receipt unavailable; reconciliation required.");
+      return [];
+    }
+    if (expectedAssets && (expectedAssets.length !== intent.assetIds.length ||
+        new Set(expectedAssets).size !== expectedAssets.length ||
+        !intent.assetIds.every(id => expectedAssets.includes(id)))) {
+      throw new ConflictError("Escrow release asset intent does not match recorded holds.");
+    }
+    if (intent.ownerId !== ownerId) throw new SecurityError("Escrow owner does not match release intent.");
     const released: EscrowRecord[] = [];
-    for (const assetId of assetIds) {
-      released.push(await this.releaseAsset(assetId, changeId));
+    for (const id of intent.escrowIds) {
+      const record = this.escrows.get(id);
+      if (!record) throw new ConflictError("Escrow record missing during release.", { escrow_id: id });
+      if (record.status !== "held") {
+        released.push(record);
+        continue;
+      }
+      if (this.assetToEscrow.get(record.asset_id) !== id) {
+        throw new ConflictError("Escrow hold is no longer the recorded asset hold.", { escrow_id: id });
+      }
+      released.push(await this.releaseAsset(record.asset_id, changeId));
     }
-    if (assetIds.length > 0) {
-      this.transitionToAssets.delete(changeId);
-    }
+    // Retain reference receipts for delayed and partial releases. They are
+    // process-local; a durable receipt store and retention policy are future work.
     return released;
   }
 

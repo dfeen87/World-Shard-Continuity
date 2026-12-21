@@ -8,6 +8,8 @@ Any future module should follow the continuity principles: global authority, ide
 
 Phase 1 establishes the [seven-domain directory](../domains/README.md), [standard](../domains/DOMAIN_STANDARD.md), [registry](../domains/DOMAIN_REGISTRY.md) and specifications. They are D1, not seven executable domains. The package, contracts, schemas, runtime and legacy LifeSim/ActionSim interfaces remain unchanged. See the [baseline audit](domain-architecture-baseline.md) for historical evidence and the [release qualification gate](domain-release-qualification.md) for the December follow-up, witnessed lifecycle/intent violations and proposed Phase 2A acceptance criteria.
 
+The [Phase 2A reference qualification](shared-lifecycle-qualification.md) records the separately scoped lifecycle fixes and remaining distributed recovery obligations. No domain is promoted by that work.
+
 Proposed sequencing (each step requires separate review and acceptance):
 
 | Milestone | Objective and exit condition |

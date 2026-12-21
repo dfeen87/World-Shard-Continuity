@@ -143,7 +143,7 @@ function createFsm(store: TransitionStore, assetRecords: AssetOwnershipRecord[])
 
 export async function scenarioDuplicateStorm(factory: StoreFactory): Promise<void> {
   const store = factory.create();
-  const { fsm } = createFsm(store, [createAssetRecord("identity_1", "asset_1")]);
+  const { fsm, audit } = createFsm(store, [createAssetRecord("identity_1", "asset_1")]);
 
   const changeId = "dup_prepare";
   const prepareCalls = Array.from({ length: 25 }, () =>
@@ -168,6 +168,8 @@ export async function scenarioDuplicateStorm(factory: StoreFactory): Promise<voi
 
   assert(commitIds.size === 1, "Commit storm should be idempotent.");
   assert(committed.every((t) => t.status === "committed"), "No double-commit occurs.");
+  assert(audit.events.length === 2, "Storm produces exactly one prepare and one commit audit event.");
+  assert((await store.findByChangeId(commitChangeId))?.transition_id === stored.transition_id, "Commit receipt binds the winning transition.");
 }
 
 export async function scenarioPartialConfirmationFailure(factory: StoreFactory): Promise<void> {

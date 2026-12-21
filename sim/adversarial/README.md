@@ -2,8 +2,8 @@
 
 This directory contains a focused, deterministic simulation harness that stress-tests the
 `TransitionStore` implementations under adversarial conditions. The simulations exercise the
-same public APIs used in production (the `ShardTransitionFSM` plus `TransitionStore`), and
-fail fast if any existing invariants are violated.
+reference runtime APIs (the `ShardTransitionFSM` plus `TransitionStore`), and
+fail fast if any exercised invariant is violated. Each scenario/store pair is also registered as an independent test in the normal CI test suite.
 
 ## Failure modes simulated
 
@@ -26,7 +26,7 @@ The simulations run for both the in-memory store and the Redis-backed adapter (v
 in-process fake Redis client).
 
 ```sh
-node --loader ts-node/esm/transpile-only sim/adversarial/index.ts
+npm run sim:adversarial
 ```
 
 ## Extending safely

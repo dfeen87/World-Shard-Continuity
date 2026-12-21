@@ -150,7 +150,14 @@ export async function executeTransition(
     if (!existing) throw new TransitionError("Transition not found.", { transition_id: input.transition_id });
 
     if (input.action === "confirm") {
-      const t = await ctx.fsm.confirm(ctx.actor, input.transition_id, input.change_id);
+      const { transition: t, applied } = await ctx.fsm.confirmWithDisposition(ctx.actor, input.transition_id, input.change_id);
+      if (!applied && input.outcome) {
+        // Lifecycle replay is not a durable settlement receipt. Do not accept
+        // fresh or repeated outcomes through an already confirmed ID.
+        throw new TransitionError("Confirmation replay with an outcome requires separate reconciliation.", {
+          transition_id: input.transition_id, change_id: input.change_id
+        });
+      }
       // Economic events are game-only deltas and are authoritative only after
       // the continuity layer confirms the transition and routes them through
       // EconomyLedger.mutate(). Deprecated currency_delta values are ignored.

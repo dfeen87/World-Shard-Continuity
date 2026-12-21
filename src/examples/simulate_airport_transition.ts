@@ -1,4 +1,5 @@
 // Copyright (c) Don Michael Feeney Jr. Licensed under the MIT License.
+import { ConflictError } from "../core/errors.js";
 
 import { ConsoleAuditSink } from "../core/audit.js";
 import { newId } from "../core/ids.js";
@@ -148,25 +149,23 @@ async function idempotencyChecks(fsm: ShardTransitionFSM, ledger: InMemoryEconom
   const fromShard = "sid_origin";
   const toShard = "sid_destination";
 
-  // Prepare with a change ID, then call prepare again with the same change ID.
-  // Note: Our FSM generates a new transition_id each time; idempotency for the *transition itself*
-  // is typically implemented at the API layer via a client-provided idempotency key.
-  // Here we validate the asset layer idempotency and escrow conflicts.
   const prepareChangeId = "chg_prepare_003";
-
   const t = await fsm.prepare(actor, pid, fromShard, toShard, protectedAssets, prepareChangeId);
   assert(t.status === "prepared", "Transition should be prepared.");
 
-  let threw = false;
-  try {
-    // Second prepare will attempt to escrow already-escrowed assets, which should fail fast (conflict),
-    // preventing duplicate holds. This is correct behavior for this reference layer.
-    await fsm.prepare(actor, pid, fromShard, toShard, protectedAssets, prepareChangeId);
-  } catch (e) {
-    threw = true;
-    console.log("Expected conflict on double-prepare (asset already escrowed).");
+  const replay = await fsm.prepare(actor, pid, fromShard, toShard, protectedAssets, prepareChangeId);
+  assert(replay.transition_id === t.transition_id, "Exact duplicate prepare must reuse the original transition.");
+  for (const aid of protectedAssets) {
+    assert((await ledger.get(aid))?.state.status === "escrow", "Replay must preserve the existing hold.");
   }
-  assert(threw, "Double prepare should conflict due to existing escrow.");
+  let rejected = false;
+  try {
+    await fsm.prepare(actor, pid, fromShard, "sid_conflicting_destination", protectedAssets, prepareChangeId);
+  } catch (e) {
+    if (!(e instanceof ConflictError)) throw e;
+    rejected = true;
+  }
+  assert(rejected, "Conflicting reuse of prepare change ID must fail.");
 
   // Now rollback the first transition so assets return to active.
   await fsm.rollback(actor, t.transition_id, "chg_rb_003", "test_cleanup");
