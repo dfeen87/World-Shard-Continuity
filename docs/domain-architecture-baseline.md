@@ -2,6 +2,8 @@
 
 **Audit date:** 2026-11-28. This is a point-in-time engineering record for the documentation-only Phase 1, not a production or scale certification.
 
+For the later, separately dated reproduction and release gates, see the [December 21 qualification follow-up](domain-release-qualification.md). The November record below is preserved.
+
 ## Verified baseline and reference
 
 | Item | Observed evidence |

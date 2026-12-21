@@ -54,7 +54,7 @@ This repository defines how players, assets, and economies move safely and deter
 | Search or visualize fixture relationships | `src/continuity/` and `tools/viewer/` | `npm run search -- <query>` / `npm run graph -- --out continuity-graph.json` |
 | Reconcile events across simulation domains | `src/ontology/`, `src/gateway/`, and `src/worldshards/hybrid/` | Hybrid contract tests under `tests/hybrid/` |
 
-The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
+The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. The [release qualification gate](docs/domain-release-qualification.md) records known runtime gaps, including competing terminal lifecycle outcomes; green standard CI is not evidence that these are resolved. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
 
 ## Game Domains
 

@@ -6,7 +6,7 @@ Any future module should follow the continuity principles: global authority, ide
 
 ## Domain architecture milestones
 
-Phase 1 establishes the [seven-domain directory](../domains/README.md), [standard](../domains/DOMAIN_STANDARD.md), [registry](../domains/DOMAIN_REGISTRY.md) and specifications. They are D1, not seven executable domains. The package, contracts, schemas, runtime and legacy LifeSim/ActionSim interfaces remain unchanged. See the [baseline audit](domain-architecture-baseline.md) for evidence and unresolved shared-contract concerns.
+Phase 1 establishes the [seven-domain directory](../domains/README.md), [standard](../domains/DOMAIN_STANDARD.md), [registry](../domains/DOMAIN_REGISTRY.md) and specifications. They are D1, not seven executable domains. The package, contracts, schemas, runtime and legacy LifeSim/ActionSim interfaces remain unchanged. See the [baseline audit](domain-architecture-baseline.md) for historical evidence and the [release qualification gate](domain-release-qualification.md) for the December follow-up, witnessed lifecycle/intent violations and proposed Phase 2A acceptance criteria.
 
 Proposed sequencing (each step requires separate review and acceptance):
 
