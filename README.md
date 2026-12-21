@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/dfeen87/World-Shard-Continuity/actions/workflows/ci.yml/badge.svg)](https://github.com/dfeen87/World-Shard-Continuity/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-4.1.0-blue.svg)
+![Version](https://img.shields.io/badge/version-4.2.0-blue.svg)
 ![Node.js](https://img.shields.io/badge/Node.js-20%20(CI)-339933.svg)
 
 A reference architecture and execution model for identity-safe, asset-safe, long-lived game worlds.
@@ -17,7 +17,7 @@ This repository defines how players, assets, and economies move safely and deter
 
 - [At a Glance](#at-a-glance)
 - [Game Domains](#game-domains)
-- [What's New in 4.1.0](#whats-new-in-410)
+- [What's New in 4.2.0](#whats-new-in-420)
 - [Why This Exists](#why-this-exists)
 - [What This Repo Provides](#what-this-repo-provides)
 - [What This Repo Intentionally Does NOT Include](#what-this-repo-intentionally-does-not-include)
@@ -54,7 +54,7 @@ This repository defines how players, assets, and economies move safely and deter
 | Search or visualize fixture relationships | `src/continuity/` and `tools/viewer/` | `npm run search -- <query>` / `npm run graph -- --out continuity-graph.json` |
 | Reconcile events across simulation domains | `src/ontology/`, `src/gateway/`, and `src/worldshards/hybrid/` | Hybrid contract tests under `tests/hybrid/` |
 
-The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. The [release qualification gate](docs/domain-release-qualification.md) records known runtime gaps, including competing terminal lifecycle outcomes; green standard CI alone was not evidence that these were resolved. See the [Phase 2A reference qualification](docs/shared-lifecycle-qualification.md) for the bounded corrections, additional regressions and remaining recovery limitations, and the [Phase 2A.1 reconciliation](docs/lifecycle-reconciliation.md) for the isolation, conservation, acknowledgement and schedule evidence. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
+The Markdown contracts define the required guarantees, the TypeScript reference implements selected behaviors, and tests and simulations establish their bounded coverage. The [release qualification gate](docs/domain-release-qualification.md) records the historical runtime gaps, including competing terminal lifecycle outcomes; green standard CI alone was not evidence that these were resolved. See the [Phase 2A reference qualification](docs/shared-lifecycle-qualification.md) for the bounded corrections, additional regressions and remaining recovery limitations, and the [Phase 2A.1 reconciliation](docs/lifecycle-reconciliation.md) for the isolation, conservation, acknowledgement and schedule evidence. New readers should follow [`docs/how-to-read-this-repo.md`](docs/how-to-read-this-repo.md) before adapting the patterns.
 
 ## Game Domains
 
@@ -68,9 +68,21 @@ At Phase 1, all seven are **D1 — Specified** under the [domain maturity standa
 - [Cross-domain event evolution](docs/cross-domain-event-evolution.md): a backward-compatible proposal for extending the existing two-domain ontology.
 - [Future roadmap](docs/future-roadmap.md): staged adapter validation and independent original playable demonstrations.
 
-Phase 1 adds documentation around the existing `src/` runtime; it does not change package 4.1.0, schemas or APIs. Future executable adapters may be introduced under `src/domains/` only after separate contract and compatibility review. Domains may compose within a game or world without overriding the shared identity, ownership, economic or transition authorities.
+Phase 1 added documentation around the existing `src/` runtime without changing the then-current 4.1.0 package, schemas or APIs. Phases 2A and 2A.1 subsequently qualified corrections to the shared reference lifecycle. Future executable adapters may be introduced under `src/domains/` only after separate contract and compatibility review. Domains may compose within a game or world without overriding the shared identity, ownership, economic or transition authorities.
 
-## What's New in 4.1.0
+## What's New in 4.2.0
+
+Version **4.2.0 — Governed World Continuity** brings the seven documented game-domain specifications together with a strengthened and qualified shared reference lifecycle:
+
+- intent-bound operation receipts, legal lifecycle transitions and bounded same-process serialization;
+- detached snapshots of authoritative records, immutable historical receipts and atomic Redis store indexing;
+- acknowledgement-aware escrow recovery, fail-closed reconciliation and explicit audit-delivery uncertainty;
+- deterministic contention schedules, independent finite-state reference comparisons and asset-conservation checks;
+- expanded regression and adversarial coverage, plus an isolated real Redis store test in hosted CI.
+
+The seven domains remain D1 (Specified). This is reference-software qualification, not a distributed transaction protocol, a production deployment guarantee or a complete game implementation. The `1.0.0` fixture schema versions, normative contract files and root API export names remain unchanged. See the [release changelog](CHANGELOG.md), [Phase 2A qualification](docs/shared-lifecycle-qualification.md) and [Phase 2A.1 reconciliation](docs/lifecycle-reconciliation.md) for the evidence and limitations.
+
+### Previous release: 4.1.0
 
 Version **4.1.0** makes the repository's hybrid continuity capabilities easier to discover and operate:
 
@@ -638,7 +650,7 @@ The [CI workflow](.github/workflows/ci.yml) uses Node.js 20 and runs type-check,
 
 ## Versioning Philosophy
 
-The repository package version is **4.1.0** and follows semantic versioning. Contract, fixture-schema, protocol, and world-content versions are separate compatibility boundaries; upgrading the package does not silently rewrite those versions.
+The repository package version is **4.2.0** and follows semantic versioning. Contract, fixture-schema, protocol, and world-content versions are separate compatibility boundaries; upgrading the package does not silently rewrite those versions.
 
 Minor releases are additive and preserve established continuity guarantees. Breaking changes to a normative contract require a major release. For the full policy, including reader/writer expectations and migration rules, see [`docs/versioning-and-compatibility.md`](docs/versioning-and-compatibility.md).
 
