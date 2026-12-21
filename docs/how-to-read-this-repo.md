@@ -115,7 +115,7 @@ Used to validate behavior:
 
 Examples are illustrative, not authoritative.
 
-On Node.js 20, `npm ci`, `npm run ci`, and `npm run validate -- --root examples/fixtures --json` exercise the shared baseline. The [adversarial harness](../sim/adversarial/README.md) is separate from CI. Consult the [baseline audit](domain-architecture-baseline.md) for actual validation and pre-existing failures; the domain-specific acceptance cases in `domains/` are proposed, not yet executed.
+On Node.js 20, `npm ci`, `npm run ci`, and `npm run validate -- --root examples/fixtures --json` exercise the shared baseline. The [adversarial harness](../sim/adversarial/README.md) has a standalone command, and its case/store pairs now run as CI tests. Consult the historical [baseline audit](domain-architecture-baseline.md) and [Phase 2A qualification](shared-lifecycle-qualification.md) for actual validation and remaining obligations; the domain-specific acceptance cases in `domains/` are proposed, not yet executed.
 
 ---
 

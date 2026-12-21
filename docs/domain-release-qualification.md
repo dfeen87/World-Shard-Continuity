@@ -2,6 +2,8 @@
 
 **Follow-up:** 2026-12-21. **Scope:** PR #29, Phase 1 documentation-only. **Disposition:** Phase 1 architecture review can proceed; runtime continuity qualification and publication of the next release remain pending. This record supplements, rather than replaces, the [November baseline audit](domain-architecture-baseline.md).
 
+For subsequent bounded runtime corrections and qualification, see [Phase 2A — Shared Reference Lifecycle Integrity](shared-lifecycle-qualification.md). The witnesses below describe the original Phase 1 checkpoint.
+
 ## Verified checkpoint
 
 - Audited feature HEAD `b45cc58e724b89567196d7b7e3c56e84b7d7bbad`, one commit ahead of current remote main `ba7ee2177d1e388b2992e242ab4e9aa04cfdf2f5` at inspection; no source, contract, schema, package, workflow or test changes in the existing Phase 1 diff.

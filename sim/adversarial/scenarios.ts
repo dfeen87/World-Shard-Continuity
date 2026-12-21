@@ -40,16 +40,18 @@ class FakeRedisClient implements RedisLikeClient {
   ): Promise<string> {
     if (options.arguments.length === 2) {
       const transitionKey = options.keys[0];
-      const changeKey = options.keys[1];
-      if (!transitionKey || !changeKey) return "UNSUPPORTED";
+      const changeKeys = options.keys.slice(1);
+      if (!transitionKey || !changeKeys.length) return "UNSUPPORTED";
       const value = options.arguments[0];
       const transitionId = options.arguments[1];
       if (!value || !transitionId) return "UNSUPPORTED";
       if (this.data.has(transitionKey)) return "CONFLICT_TRANSITION";
-      const existing = this.data.get(changeKey);
-      if (existing && existing !== transitionId) return "CONFLICT_CHANGE";
+      for (const changeKey of changeKeys) {
+        const existing = this.data.get(changeKey);
+        if (existing && existing !== transitionId) return "CONFLICT_CHANGE";
+      }
       this.data.set(transitionKey, value);
-      this.data.set(changeKey, transitionId);
+      for (const changeKey of changeKeys) this.data.set(changeKey, transitionId);
       return "OK";
     }
 
@@ -143,7 +145,7 @@ function createFsm(store: TransitionStore, assetRecords: AssetOwnershipRecord[])
 
 export async function scenarioDuplicateStorm(factory: StoreFactory): Promise<void> {
   const store = factory.create();
-  const { fsm } = createFsm(store, [createAssetRecord("identity_1", "asset_1")]);
+  const { fsm, audit } = createFsm(store, [createAssetRecord("identity_1", "asset_1")]);
 
   const changeId = "dup_prepare";
   const prepareCalls = Array.from({ length: 25 }, () =>
@@ -168,6 +170,8 @@ export async function scenarioDuplicateStorm(factory: StoreFactory): Promise<voi
 
   assert(commitIds.size === 1, "Commit storm should be idempotent.");
   assert(committed.every((t) => t.status === "committed"), "No double-commit occurs.");
+  assert(audit.events.length === 2, "Storm produces exactly one prepare and one commit audit event.");
+  assert((await store.findByChangeId(commitChangeId))?.transition_id === stored.transition_id, "Commit receipt binds the winning transition.");
 }
 
 export async function scenarioPartialConfirmationFailure(factory: StoreFactory): Promise<void> {

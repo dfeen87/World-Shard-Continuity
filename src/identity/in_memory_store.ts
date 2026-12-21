@@ -9,14 +9,15 @@ export class InMemoryIdentityStore implements IdentityStore {
   private map = new Map<string, PlayerIdentity>();
 
   async get(identityId: string): Promise<PlayerIdentity | null> {
-    return this.map.get(identityId) ?? null;
+    const record = this.map.get(identityId);
+    return record ? structuredClone(record) : null;
   }
 
   async put(identity: PlayerIdentity): Promise<void> {
     if (this.map.has(identity.identity_id)) {
       throw new ConflictError("Identity already exists.", { identity_id: identity.identity_id });
     }
-    this.map.set(identity.identity_id, identity);
+    this.map.set(identity.identity_id, structuredClone(identity));
   }
 
   async mutate(identityId: string, changeId: string, fn: (cur: PlayerIdentity) => PlayerIdentity): Promise<PlayerIdentity> {
@@ -25,14 +26,15 @@ export class InMemoryIdentityStore implements IdentityStore {
 
     if (cur.audit.last_change_id && cur.audit.last_change_id === changeId) {
       // idempotent: return current without applying again
-      return cur;
+      return structuredClone(cur);
     }
 
-    const next = fn(cur);
+    const next = structuredClone(fn(structuredClone(cur)));
+    if (next.identity_id !== identityId) throw new ConflictError("Identity ID is immutable.");
     next.updated_at = nowIso();
     next.audit = { ...next.audit, last_change_id: changeId };
 
-    this.map.set(identityId, next);
-    return next;
+    this.map.set(identityId, structuredClone(next));
+    return structuredClone(next);
   }
 }

@@ -56,3 +56,37 @@ test("economic events reject non-currency asset mutation", async () => {
     /currency assets/
   );
 });
+
+test("confirmation replay cannot submit a new or repeated economic outcome", async () => {
+  const { ShardTransitionFSM } = await import("../../src/core/transition/fsm.js");
+  const { InMemoryTransitionStore } = await import("../../src/core/transition/in_memory_transition_store.js");
+  const { EscrowService } = await import("../../src/economy/escrow.js");
+  const { InMemoryIdentityStore } = await import("../../src/identity/in_memory_store.js");
+  const { InMemoryRequestIdempotencyStore } = await import("../../src/transitions/requestIdempotencyStore.js");
+  const { createDefaultRegistry } = await import("../../src/transitions/createDefaultRegistry.js");
+  const { executeTransition } = await import("../../src/transitions/executeTransition.js");
+  const ledger = new InMemoryEconomyLedger();
+  ledger.seed(asset("currency", "currency", 10));
+  const fsm = new ShardTransitionFSM({ transitions: new InMemoryTransitionStore(), escrow: new EscrowService(ledger), audit: { record() {} } });
+  const ctx = { fsm, ledger, identityStore: new InMemoryIdentityStore(), actor: "test" };
+  const registry = createDefaultRegistry(ctx);
+  const idempotency = new InMemoryRequestIdempotencyStore();
+  const t = await fsm.prepare("test", "pid_test_player", "A", "B", [], "prepare");
+  await fsm.commit("test", t.transition_id, "commit");
+  const reward = { asset_id: "currency", amount: 5, reason: "reward", change_id: "reward", timestamp: 0 };
+  const input = {
+    action: "confirm" as const, kind: "instance_gate" as const,
+    transition_id: t.transition_id, change_id: "confirm",
+    outcome: { success: true, economic_events: [reward] }
+  };
+  await executeTransition(ctx, registry, idempotency, input);
+  assert.equal((await ledger.get("currency"))?.state.quantity, 15);
+  // Move the ledger's last-change marker, to ensure a vacuous last-ID check
+  // cannot hide an erroneous second application of the first reward.
+  await applyEconomicEvents(ledger, [{ ...reward, amount: 1, change_id: "other" }]);
+  await assert.rejects(() => executeTransition(ctx, registry, idempotency, input), /separate reconciliation/);
+  await assert.rejects(() => executeTransition(ctx, registry, idempotency, {
+    ...input, outcome: { success: true, economic_events: [{ ...reward, change_id: "new_reward" }] }
+  }), /separate reconciliation/);
+  assert.equal((await ledger.get("currency"))?.state.quantity, 16);
+});
