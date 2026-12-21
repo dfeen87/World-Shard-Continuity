@@ -25,11 +25,17 @@ This document explains how to approach it without cognitive overload.
 - A cloud-specific implementation
 - A complete product drop-in SDK
 
-It provides **patterns and guarantees**, not product opinions.
+It provides **contract requirements and bounded reference behavior**, not a complete product or deployment guarantee.
 
 ---
 
 ## Recommended Reading Order
+
+### 0. Choose a game domain (application entry point)
+
+Start with the [domain directory](../domains/README.md), then the [registry](../domains/DOMAIN_REGISTRY.md) to select an application domain and understand its D0–D4 maturity. Each of the seven specifications follows the [domain standard](../domains/DOMAIN_STANDARD.md) and distinguishes verified reference slices from proposed behavior. Life Simulation and Action Simulation map existing hybrid code; the other domains use shared references or guidance only.
+
+`domains/` contains specification Markdown, not executable packages. Shared code remains in `src/`. An application may compose domains, but each persistent record retains its authoritative owner.
 
 ### 1️⃣ Start Here (Conceptual)
 Read first to understand intent:
@@ -86,15 +92,18 @@ These show how transitions are composed safely.
 
 ### 6️⃣ Source Code (Executable Reference)
 
-Key entry points:
-- `src/core/executeTransition.ts`
-- `src/transitions/transition_controller.ts`
-- `src/transitions/transition_context.ts`
+The public package barrel is [`src/index.ts`](../src/index.ts). The following are useful module-level entry points (not all are root-index exports):
 
-These files define:
-- Determinism
-- Idempotency
-- Transition safety
+| Need | Code location |
+| --- | --- |
+| Identity and ownership | [`src/identity/types.ts`](../src/identity/types.ts), [`src/identity/store.ts`](../src/identity/store.ts), [`src/economy/types.ts`](../src/economy/types.ts), [`src/economy/ledger.ts`](../src/economy/ledger.ts) |
+| Authoritative lifecycle and protected assets | [`src/core/transition/fsm.ts`](../src/core/transition/fsm.ts), [`src/economy/escrow.ts`](../src/economy/escrow.ts) |
+| Transition request routing | [`src/transitions/executeTransition.ts`](../src/transitions/executeTransition.ts), [`src/transitions/base/transition_controller.ts`](../src/transitions/base/transition_controller.ts), [`src/transitions/base/transition_context.ts`](../src/transitions/base/transition_context.ts) and [`src/transitions/createDefaultRegistry.ts`](../src/transitions/createDefaultRegistry.ts) |
+| LifeSim/ActionSim normalization and replay | [`src/ontology/UnifiedEvent.ts`](../src/ontology/UnifiedEvent.ts), [`src/worldshards/hybrid/HybridWorldShard.ts`](../src/worldshards/hybrid/HybridWorldShard.ts), [`src/gateway/InterShardGateway.ts`](../src/gateway/InterShardGateway.ts) |
+| World metadata and expansion interfaces | [`src/world/`](../src/world/) (placeholders, not an operational topology service) |
+| Fixture validation, search and graph | [`src/continuity/`](../src/continuity/), [`src/cli/`](../src/cli/), [`tools/viewer/`](../tools/viewer/) |
+
+The current controller registry and legacy hybrid model are different boundaries. Do not adapt a hybrid token or mesh projection as canonical ownership authority. Review the [cross-domain event proposal](cross-domain-event-evolution.md) before expanding the two legacy event labels.
 
 ---
 
@@ -106,12 +115,15 @@ Used to validate behavior:
 
 Examples are illustrative, not authoritative.
 
+On Node.js 20, `npm ci`, `npm run ci`, and `npm run validate -- --root examples/fixtures --json` exercise the shared baseline. The [adversarial harness](../sim/adversarial/README.md) is separate from CI. Consult the [baseline audit](domain-architecture-baseline.md) for actual validation and pre-existing failures; the domain-specific acceptance cases in `domains/` are proposed, not yet executed.
+
 ---
 
 ## If You Are a…
 
-### Game Architect
+### Game Architect or Domain Developer
 Focus on:
+- [Your domain specification and maturity](../domains/DOMAIN_REGISTRY.md)
 - Contracts
 - Schemas
 - Transition patterns
@@ -154,13 +166,16 @@ Assume anything undocumented is unsafe to rely on.
 
 | Area | Status |
 |----|----|
-| Contracts | Enforceable |
-| Schemas | Enforceable |
-| Transition logic | Enforceable |
-| Reference architectures | Illustrative |
-| Examples | Demonstrative |
+| Contracts | Normative requirements; implementations must meet them |
+| Schemas | Structural constraints for records when validated; not proof of authorization |
+| Transition logic | Executable reference with bounded test coverage |
+| Domain specifications | D1 design and acceptance criteria; see individual existing evidence and missing capabilities |
+| Reference architectures | Illustrative patterns |
+| Examples and tests | Demonstration/evidence for the exercised scenarios only |
 
 This distinction is intentional.
+
+Use the [future roadmap](future-roadmap.md) and [contribution guide](../CONTRIBUTING.md) when advancing a domain beyond its current maturity.
 
 ---
 
