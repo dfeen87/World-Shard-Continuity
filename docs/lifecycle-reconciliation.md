@@ -30,7 +30,7 @@ The reference records are data-only structured-cloneable snapshots; APIs still r
 
 The optional `npm run sim:redis-smoke` launches a private temporary Redis server with TCP and persistence disabled. It tests real Lua multi-receipt put/collision handling, terminal expiry behavior, and a forced shared-version CAS collision with two adapter objects. The hosted workflow runs it after the normal test suite, installing **system test-only** Redis binaries when absent. This adds no runtime or npm dependency. It does not exercise distributed escrow or prove multi-process FSM safety.
 
-Local live Redis initiation was attempted: the sandbox refused the new Unix-socket bind (`Operation not permitted`). No local real-server result is claimed. The hosted smoke is a separate qualification requirement on the exact new PR commit. Reference tests use fake Redis clients.
+Local live Redis initiation was attempted: the sandbox refused the new Unix-socket bind (`Operation not permitted`). No local real-server result is claimed. The hosted smoke is a separate qualification requirement on the exact new PR commit. Reference tests use fake Redis clients. The first hosted attempt ([run 50856743334](https://github.com/dfeen87/World-Shard-Continuity/actions/runs/50856743334)) installed Redis 8.0.5, started the isolated server and passed the reference suite, but stopped before Lua assertions because redis-cli returned a raw INFO banner even in JSON mode. The smoke now requests raw INFO output explicitly; the corrected run must independently pass the store assertions.
 
 ## Final local evidence
 

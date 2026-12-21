@@ -64,8 +64,8 @@ try {
     catch { await delay(50); }
   }
   if (!ready) throw new Error(`Disposable Redis startup timed out: ${log}`);
-  const info = await client.command<string>("INFO", "server");
-  console.log(info.split("\r\n").find(line => line.startsWith("redis_version:")) ?? "Redis version unavailable");
+  const { stdout: info } = await invoke("redis-cli", ["-s", socket, "--raw", "INFO", "server"], { timeout: 5000 });
+  console.log(info.split(/\r?\n/).find(line => line.startsWith("redis_version:")) ?? "Redis version unavailable");
   const store = new RedisTransitionStore(client);
   const peer = new RedisTransitionStore(client);
   function prepared(id: string, prepare: string): ShardTransition {
