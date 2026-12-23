@@ -60,7 +60,7 @@ The Markdown contracts define the required guarantees, the TypeScript reference 
 
 The root [`domains/`](domains/README.md) directory organizes continuity requirements by application: Life Simulation, Action Simulation, Tactical Multiplayer, Open World, Collectible Cards, Racing, and Narrative Adventure.
 
-At Phase 1, all seven are **D1 — Specified** under the [domain maturity standard](domains/DOMAIN_STANDARD.md). Life Simulation and Action Simulation have existing executable hybrid slices; the others map proposed domain-specific requirements to the shared infrastructure and guidance. The [registry](domains/DOMAIN_REGISTRY.md) identifies each domain's current capabilities, evidence and missing implementation. A specification is not an operational game, runtime plug-in or production-readiness claim.
+At Phase 1, all seven were **D1 — Specified** under the [domain maturity standard](domains/DOMAIN_STANDARD.md). In the **v4.3.0** development track (`feat/v4.3.0`), **Collectible Cards** is promoted to **D2 — Executable Reference** on top of the shared lifecycle, Track A WAL durability (`src/adapters/wal_durability.ts`), and Track B two-shard handoff (`src/handoff/cross_shard_escrow.ts`), while the other six domains remain **D1 — Specified** (Life Simulation and Action Simulation also retain their process-local hybrid slices). The [registry](domains/DOMAIN_REGISTRY.md) identifies each domain's current capabilities, evidence and missing implementation. A reference implementation is not an operational game or production-readiness claim.
 
 - [Domain standard](domains/DOMAIN_STANDARD.md): shared invariants, authority, maturity and validation gates.
 - [Domain template](domains/DOMAIN_TEMPLATE.md): consistent contribution and evidence requirements.
@@ -535,6 +535,8 @@ World-Shard-Continuity/
 ├── src/                    # Core implementation
 │   ├── continuity/         # Validation, search indexing, graph building
 │   ├── core/               # Transition state machine and shared primitives
+│   ├── domains/            # Opt-in domain reference adapters (collectible_cards D2)
+│   ├── handoff/            # Two-shard fencing-epoch escrow & handoff protocol
 │   ├── transitions/        # Controllers, routing, request idempotency
 │   ├── economy/            # Ledger, escrow, and economic events
 │   ├── identity/           # Identity persistence and cross-shard tokens
@@ -546,7 +548,7 @@ World-Shard-Continuity/
 │   ├── simulation/         # Shared-clock shard orchestration
 │   ├── cli/                # validate/search/graph commands
 │   ├── examples/           # runnable transition/idempotency demos
-│   └── adapters/           # Persistence adapters
+│   └── adapters/           # Persistence adapters (Redis & restart-durable WAL)
 ├── sim/adversarial/        # Adversarial simulation scenarios
 ├── tools/viewer/           # Static graph viewer
 └── tests/                  # Continuity, contract, economy, and hybrid tests
