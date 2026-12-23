@@ -1,8 +1,8 @@
 # Collectible Cards
 
 - **Domain ID:** `collectible_cards`
-- **Maturity:** D1 — Specified
-- **Claim scope:** Persistent game-only card collections, provenance, authorized pack rewards and direct ownership-transfer continuity.
+- **Maturity:** D2 — Executable Reference
+- **Claim scope:** Persistent game-only card collections, provenance, deterministic seeded pack rewards, escrow-locked trades with bounded restart reconciliation, and cross-shard card transfer continuity.
 
 ## 1. Purpose and intended application
 
@@ -10,7 +10,11 @@ Support original digital card-collection games in which the player retains their
 
 ## 2. Current implementation maturity
 
-**Existing shared reference/shape:** Asset records distinguish stable ID, owner, class, scope, origin, lifecycle and transfer policy. Ledger and escrow code and shared tests provide limited mutation/hold behavior. There is no card definition, card-copy, collection, pack reward or exchange implementation. D1 specifies these boundaries; D2 requires executable card-specific contracts and recovery, not generic economic events. See the [registry](../DOMAIN_REGISTRY.md) and [baseline evidence](../../docs/domain-architecture-baseline.md).
+**Verified D2 executable reference:** [`CollectibleCardDomain`](../../src/domains/collectible_cards/card_domain.ts) and [card types](../../src/domains/collectible_cards/types.ts) provide an executable reference implementation built strictly on top of the shared `InMemoryEconomyLedger`, `EscrowService`, and `ShardTransitionFSM`, combined with [Track A WAL durability](../../src/adapters/wal_durability.ts) (`WalDurabilityLog`, `WalTransitionStore`) and [Track B cross-shard escrow handoff](../../src/handoff/cross_shard_escrow.ts) (`ShardCustodyNode`, `CrossShardEscrowProtocol`). Verified by [domain qualification tests](../../tests/domains/collectible_cards.test.ts). See the [registry](../DOMAIN_REGISTRY.md) and [v4.3.0 qualification record](../../docs/v4.3.0-qualification.md).
+
+**Corrective qualification:** Incomplete openings are frozen until recovery; rollback requires absence of durable consumption and grant evidence. Trade restart recovery and inventory checks are bounded local reference results, not atomic visibility across separately accessed runtime components.
+
+**Remaining D3/D4 boundaries:** Local single-host WAL durability and simulated two-shard fencing-epoch protocol; no distributed atomic settlement across independent physical hosts, external authentication provider, or playable UI demonstration.
 
 ## 3. Existing reusable infrastructure
 
@@ -81,13 +85,13 @@ Life Simulation or Open World may display a collection; Narrative Adventure may 
 
 ## 11. Future implementation milestones
 
-- D2: define definition/copy bindings, reward receipt and direct transfer contracts; implement a minimal game-only adapter with durable issuance/transfer identity and interrupted multi-record recovery.
-- D3: execute provenance, legitimate duplicates, delayed retry, conflicting receipt, transfer authorization and failure/recovery suites; validate shared ownership/escrow guarantees before reliance.
+- D2 (**Completed in v4.3.0**): Executable [`CollectibleCardDomain`](../../src/domains/collectible_cards/card_domain.ts) adapter with definition/copy separation (`CC-01`), deterministic caller-seeded pack opening (`CC-02`), escrow-locked trades with bounded restart reconciliation with lost-ack quarantine & restart recovery (`CC-03`), cross-shard transfers via Track B fencing epochs, and derived read-only collection views (`CC-04`).
+- D3: expand cross-domain isolation checks and hosted multi-node qualification before reliance.
 - D4: demonstrate an original card-collection prototype that rebuilds the same collection after reconnect, preserves legitimate duplicate copies and recovers an authorized interrupted reward or transfer.
 
 ## 12. Relevant contracts, schemas, source files, and tests
 
 - Contracts: [identity](../../contracts/identity-persistence.contract.md), [economy](../../contracts/economy-persistence.contract.md), [world transition](../../contracts/world-transition.contract.md), [continuity principles](../../docs/continuity-principles.md).
 - Schemas: [player identity](../../schemas/player-identity.schema.json), [asset ownership](../../schemas/asset-ownership.schema.json), [economic event](../../schemas/economic-event.schema.json), [transition outcome](../../schemas/transition-outcome.schema.json).
-- Runtime and placeholders: [global asset identity](../../src/identity/global_asset_identity.ts), [ledger](../../src/economy/ledger.ts), [in-memory ledger](../../src/economy/in_memory_ledger.ts), [escrow](../../src/economy/escrow.ts), [economic events](../../src/economy/economic_events.ts).
-- Existing evidence: [economy tests](../../tests/economy/economic_events.test.ts), [transition-store contracts](../../tests/contracts/transition_store.contract.test.ts), [adversarial harness and limits](../../sim/adversarial/README.md). No card-specific minting, collection or exchange tests exist.
+- Executable domain & shared layers: [card domain](../../src/domains/collectible_cards/card_domain.ts), [card types](../../src/domains/collectible_cards/types.ts), [WAL durability](../../src/adapters/wal_durability.ts), [WAL transition store](../../src/adapters/wal_transition_store.ts), [cross-shard escrow](../../src/handoff/cross_shard_escrow.ts), [ledger](../../src/economy/ledger.ts), [in-memory ledger](../../src/economy/in_memory_ledger.ts), [escrow](../../src/economy/escrow.ts), [FSM](../../src/core/transition/fsm.ts).
+- Existing evidence: [Collectible Cards tests](../../tests/domains/collectible_cards.test.ts), [WAL durability tests](../../tests/durability/wal_durability.test.ts), [cross-shard handoff tests](../../tests/handoff/cross_shard_escrow.test.ts), [economy tests](../../tests/economy/economic_events.test.ts), [transition-store contracts](../../tests/contracts/transition_store.contract.test.ts).

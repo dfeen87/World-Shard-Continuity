@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/dfeen87/World-Shard-Continuity/actions/workflows/ci.yml/badge.svg)](https://github.com/dfeen87/World-Shard-Continuity/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-4.2.0-blue.svg)
+![Version](https://img.shields.io/badge/version-4.3.0-blue.svg)
 ![Node.js](https://img.shields.io/badge/Node.js-20%20(CI)-339933.svg)
 
 A reference architecture and execution model for identity-safe, asset-safe, long-lived game worlds.
@@ -17,7 +17,7 @@ This repository defines how players, assets, and economies move safely and deter
 
 - [At a Glance](#at-a-glance)
 - [Game Domains](#game-domains)
-- [What's New in 4.2.0](#whats-new-in-420)
+- [What's New in 4.3.0](#whats-new-in-430)
 - [Why This Exists](#why-this-exists)
 - [What This Repo Provides](#what-this-repo-provides)
 - [What This Repo Intentionally Does NOT Include](#what-this-repo-intentionally-does-not-include)
@@ -60,7 +60,7 @@ The Markdown contracts define the required guarantees, the TypeScript reference 
 
 The root [`domains/`](domains/README.md) directory organizes continuity requirements by application: Life Simulation, Action Simulation, Tactical Multiplayer, Open World, Collectible Cards, Racing, and Narrative Adventure.
 
-At Phase 1, all seven are **D1 — Specified** under the [domain maturity standard](domains/DOMAIN_STANDARD.md). Life Simulation and Action Simulation have existing executable hybrid slices; the others map proposed domain-specific requirements to the shared infrastructure and guidance. The [registry](domains/DOMAIN_REGISTRY.md) identifies each domain's current capabilities, evidence and missing implementation. A specification is not an operational game, runtime plug-in or production-readiness claim.
+At Phase 1, all seven were **D1 — Specified** under the [domain maturity standard](domains/DOMAIN_STANDARD.md). In **4.3.0**, **Collectible Cards** is promoted to **D2 — Executable Reference** on top of the shared lifecycle, Track A WAL durability (`src/adapters/wal_durability.ts`), and Track B two-shard handoff (`src/handoff/cross_shard_escrow.ts`), while the other six domains remain **D1 — Specified** (Life Simulation and Action Simulation also retain their process-local hybrid slices). The [registry](domains/DOMAIN_REGISTRY.md) identifies each domain's current capabilities, evidence and missing implementation. A reference implementation is not an operational game or production-readiness claim.
 
 - [Domain standard](domains/DOMAIN_STANDARD.md): shared invariants, authority, maturity and validation gates.
 - [Domain template](domains/DOMAIN_TEMPLATE.md): consistent contribution and evidence requirements.
@@ -70,7 +70,17 @@ At Phase 1, all seven are **D1 — Specified** under the [domain maturity standa
 
 Phase 1 added documentation around the existing `src/` runtime without changing the then-current 4.1.0 package, schemas or APIs. Phases 2A and 2A.1 subsequently qualified corrections to the shared reference lifecycle. Future executable adapters may be introduced under `src/domains/` only after separate contract and compatibility review. Domains may compose within a game or world without overriding the shared identity, ownership, economic or transition authorities.
 
-## What's New in 4.2.0
+## What's New in 4.3.0
+
+Version **4.3.0 — Restart-Durable Handoff & Collectible Cards (D2)** builds on 4.2.0 across three sequenced tracks while preserving all 29 root exports, `1.0.0` fixture schemas, normative contracts, and zero added dependencies:
+
+- **Track A (WAL Durability):** append-only `fsyncSync`-aware JSONL WAL (`WalDurabilityLog`) with SHA-256 hash chaining, deterministic startup recovery (`recoverFromLog(...)`), torn-tail/tamper quarantine, cross-restart quarantine of ambiguous/in-flight ops, conflicting `operation_id` rejection, and `WalTransitionStore`.
+- **Track B (Cross-Shard Escrow & Handoff):** two-shard transfer state machine (`PREPARE_ESCROW` → `HANDOFF_COMMIT` → `FINALIZE_RELEASE` \| `QUARANTINE`) with monotonic fencing epochs, escrow receipt digests, asset conservation enforcement, and Track A WAL restart recovery.
+- **Track C (`Collectible Cards` D2):** executable D2 reference module (`CollectibleCardDomain`) featuring unique card copy ownership, deterministic caller-seeded pack opening, escrow-locked trades with bounded restart reconciliation, and Track B cross-shard transfers, while the remaining six domains remain `D1 — Specified`.
+
+See the [release changelog](CHANGELOG.md) and [v4.3.0 qualification record](docs/v4.3.0-qualification.md) for verified test counts, conservation assertions, and remaining boundaries.
+
+### Previous release: 4.2.0
 
 Version **4.2.0 — Governed World Continuity** brings the seven documented game-domain specifications together with a strengthened and qualified shared reference lifecycle:
 
@@ -80,7 +90,7 @@ Version **4.2.0 — Governed World Continuity** brings the seven documented game
 - deterministic contention schedules, independent finite-state reference comparisons and asset-conservation checks;
 - expanded regression and adversarial coverage, plus an isolated real Redis store test in hosted CI.
 
-The seven domains remain D1 (Specified). This is reference-software qualification, not a distributed transaction protocol, a production deployment guarantee or a complete game implementation. The `1.0.0` fixture schema versions, normative contract files and root API export names remain unchanged. See the [release changelog](CHANGELOG.md), [Phase 2A qualification](docs/shared-lifecycle-qualification.md) and [Phase 2A.1 reconciliation](docs/lifecycle-reconciliation.md) for the evidence and limitations.
+In 4.2.0, all seven domains remained D1 (Specified). See [Phase 2A qualification](docs/shared-lifecycle-qualification.md) and [Phase 2A.1 reconciliation](docs/lifecycle-reconciliation.md) for the historical evidence and limitations.
 
 ### Previous release: 4.1.0
 
@@ -535,6 +545,8 @@ World-Shard-Continuity/
 ├── src/                    # Core implementation
 │   ├── continuity/         # Validation, search indexing, graph building
 │   ├── core/               # Transition state machine and shared primitives
+│   ├── domains/            # Opt-in domain reference adapters (collectible_cards D2)
+│   ├── handoff/            # Two-shard fencing-epoch escrow & handoff protocol
 │   ├── transitions/        # Controllers, routing, request idempotency
 │   ├── economy/            # Ledger, escrow, and economic events
 │   ├── identity/           # Identity persistence and cross-shard tokens
@@ -546,7 +558,7 @@ World-Shard-Continuity/
 │   ├── simulation/         # Shared-clock shard orchestration
 │   ├── cli/                # validate/search/graph commands
 │   ├── examples/           # runnable transition/idempotency demos
-│   └── adapters/           # Persistence adapters
+│   └── adapters/           # Persistence adapters (Redis & restart-durable WAL)
 ├── sim/adversarial/        # Adversarial simulation scenarios
 ├── tools/viewer/           # Static graph viewer
 └── tests/                  # Continuity, contract, economy, and hybrid tests
@@ -650,7 +662,7 @@ The [CI workflow](.github/workflows/ci.yml) uses Node.js 20 and runs type-check,
 
 ## Versioning Philosophy
 
-The repository package version is **4.2.0** and follows semantic versioning. Contract, fixture-schema, protocol, and world-content versions are separate compatibility boundaries; upgrading the package does not silently rewrite those versions.
+The repository package version is **4.3.0** and follows semantic versioning. Contract, fixture-schema, protocol, and world-content versions are separate compatibility boundaries; upgrading the package does not silently rewrite those versions.
 
 Minor releases are additive and preserve established continuity guarantees. Breaking changes to a normative contract require a major release. For the full policy, including reader/writer expectations and migration rules, see [`docs/versioning-and-compatibility.md`](docs/versioning-and-compatibility.md).
 
