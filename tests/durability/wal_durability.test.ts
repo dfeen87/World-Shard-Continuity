@@ -501,3 +501,69 @@ test("Track A: WalTransitionStore persists ShardTransitionFSM records and blocks
     );
   });
 });
+
+test("Track A: chunked writes complete a full verified record before acknowledgement", async () => {
+  await withTempDir((dir) => {
+    const path = join(dir, "chunked.jsonl");
+    const wal = WalDurabilityLog.open(path, {
+      faultHooks: { writeChunkLimit: () => 3 }
+    });
+    wal.recordPendingIntent({
+      operation_id: "chunked", intent_hash: computeIntentHash({ chunked: true }),
+      bound_assets: ["card_chunked"], state: "prepared", epoch: 1
+    });
+    assert.equal(wal.getRecoveryReport().validRecordsReplayed, 1);
+    const recovered = recoverFromLog(path);
+    assert.equal(recovered.integrityStatus, "clean");
+    assert.equal(recovered.lastValidSeq, 1);
+    assert.equal(recovered.pendingIntents.get("chunked")?.operation_id, "chunked");
+  });
+});
+
+test("Track A: no-progress write and uncertain flush poison current handle until recovery", async () => {
+  await withTempDir((dir) => {
+    for (const kind of ["short", "flush"] as const) {
+      const path = join(dir, kind + ".jsonl");
+      let calls = 0;
+      const wal = WalDurabilityLog.open(path, {
+        faultHooks: kind === "short"
+          ? { writeChunkLimit: () => ++calls === 1 ? 25 : 0 }
+          : { beforeFsync: () => { throw new Error("injected flush failure"); } }
+      });
+      assert.throws(() => wal.recordPendingIntent({
+        operation_id: "ambiguous", intent_hash: computeIntentHash({ kind }),
+        bound_assets: ["card_uncertain"], state: "prepared", epoch: 1
+      }), (err: unknown) => err instanceof ConflictError && err.details?.reconciliation_required === true);
+      assert.equal(wal.isLogQuarantined(), true);
+      const before = readFileSync(path);
+      wal.setFaultHooks(undefined);
+      assert.throws(() => wal.appendCheckpoint("checks", "later", { accepted: true }), ConflictError);
+      assert.deepEqual(readFileSync(path), before);
+      const recovered = recoverFromLog(path);
+      if (kind === "short") {
+        assert.equal(recovered.integrityStatus, "torn_tail");
+      } else {
+        assert.equal(recovered.integrityStatus, "clean");
+        assert.equal(recovered.quarantinedAssets.has("card_uncertain"), true);
+      }
+    }
+  });
+});
+
+test("Track A: competing writer lock and stale reopened handle cannot append", async () => {
+  await withTempDir((dir) => {
+    const path = join(dir, "writers.jsonl");
+    const first = WalDurabilityLog.open(path);
+    const stale = WalDurabilityLog.open(path);
+    writeFileSync(path + ".writer-lock", "");
+    assert.throws(() => first.appendCheckpoint("records", "blocked", {}), ConflictError);
+    rmSync(path + ".writer-lock");
+    first.appendCheckpoint("records", "winner", { owner: "a" });
+    const before = readFileSync(path);
+    assert.throws(() => stale.appendCheckpoint("records", "loser", {}), ConflictError);
+    assert.deepEqual(readFileSync(path), before);
+    const fresh = WalDurabilityLog.open(path);
+    fresh.appendCheckpoint("records", "next", {});
+    assert.equal(recoverFromLog(path).lastValidSeq, 2);
+  });
+});

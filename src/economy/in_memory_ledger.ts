@@ -13,6 +13,11 @@ export class InMemoryEconomyLedger implements EconomyLedger {
     this.map.set(asset.asset_id, structuredClone(asset));
   }
 
+  /** Independent defensive-copy inventory for qualification and reconciliation. */
+  snapshot(): AssetOwnershipRecord[] {
+    return Array.from(this.map.values(), record => structuredClone(record));
+  }
+
   async get(assetId: string): Promise<AssetOwnershipRecord | null> {
     const record = this.map.get(assetId);
     return record ? structuredClone(record) : null;

@@ -43,6 +43,7 @@ const NS_TRADE = "cc_trade";
 const NS_PACK_RECEIPT = "cc_pack_receipt";
 const NS_XFER_RECEIPT = "cc_xfer_receipt";
 const NS_MINTED = "cc_minted_ids";
+const NS_TRADE_INTENT = "cc_trade_intent";
 
 class RecordingAuditSink implements AuditSink {
   public readonly events: AuditEvent[] = [];
@@ -185,14 +186,26 @@ export class CollectibleCardDomain {
 
     for (const { data } of this.domainWal.listCheckpoints(NS_PACK_RECEIPT)) {
       const rcpt = data as unknown as PackOpenReceipt;
-      this.packReceipts.set(rcpt.operation_id, structuredClone(rcpt));
+      if (report.receipts.has(rcpt.operation_id) && !report.quarantinedOperations.has(rcpt.operation_id)) {
+        this.packReceipts.set(rcpt.operation_id, structuredClone(rcpt));
+      }
     }
 
     for (const { data } of this.domainWal.listCheckpoints(NS_TRADE)) {
       const rcpt = data as unknown as CardTradeReceipt;
-      this.tradeReceipts.set(rcpt.operation_id, structuredClone(rcpt));
+      this.tradeReceipts.set(rcpt.operation_id, structuredClone(
+        report.quarantinedOperations.has(rcpt.operation_id)
+          ? { ...rcpt, status: "quarantined", quarantine_reason: "Unsettled trade on restart." }
+          : rcpt
+      ));
     }
 
+    for (const { data } of this.domainWal.listCheckpoints(NS_TRADE_INTENT)) {
+      const trade = data as unknown as CardTradeReceipt;
+      if (report.quarantinedOperations.has(trade.operation_id) && !this.tradeReceipts.has(trade.operation_id)) {
+        this.tradeReceipts.set(trade.operation_id, structuredClone(trade));
+      }
+    }
     for (const { data } of this.domainWal.listCheckpoints(NS_XFER_RECEIPT)) {
       const rcpt = data as unknown as CrossShardCardTransferReceipt;
       this.xferReceipts.set(rcpt.transfer_id, structuredClone(rcpt));
@@ -201,10 +214,8 @@ export class CollectibleCardDomain {
     for (const { data } of this.domainWal.listCheckpoints(NS_PACK)) {
       const pack = structuredClone(data as unknown as CardPackRecord);
       if (
-        pack.status !== "consumed" &&
-        (report.integrityStatus !== "clean" ||
-          report.quarantinedAssets.has(pack.pack_id) ||
-          pack.status === "escrowed")
+        report.quarantinedAssets.has(pack.pack_id) ||
+        (pack.status !== "consumed" && (report.integrityStatus !== "clean" || pack.status === "escrowed"))
       ) {
         pack.status = "quarantined";
         pack.quarantine_reason = pack.quarantine_reason ?? "Quarantined across restart recovery.";
@@ -212,10 +223,23 @@ export class CollectibleCardDomain {
       this.packs.set(pack.pack_id, pack);
     }
 
+    // A complete prefix may contain effects whose parent transaction never committed.
+    // Freeze every affected shard copy before rebuilding player-facing projections.
+    for (const op of report.operationRegistry.values()) {
+      if (!report.quarantinedOperations.has(op.operation_id) ||
+          (op.operation_type !== "pack_open" && op.operation_type !== "card_trade")) continue;
+      for (const id of op.bound_assets) {
+        for (const node of this.shardNodes.values()) {
+          const asset = node.getAsset(id);
+          if (asset && asset.status !== "quarantined" && asset.status !== "tombstoned") {
+            node.quarantineAsset({ asset_id: id, transfer_id: op.operation_id,
+              epoch: asset.fencing_epoch, reason: "Unsettled card operation on restart.", stage: "card_restart" });
+          }
+        }
+      }
+    }
     for (const { data } of this.domainWal.listCheckpoints(NS_CARD)) {
       const card = structuredClone(data as unknown as CardInstanceRecord);
-      this.mintedIds.add(card.card_instance_id);
-
       const shardAsset = this.shardNodes.get(card.shard_id)?.getAsset(card.card_instance_id);
       const shardQuarantined = Array.from(this.shardNodes.values()).some(
         (n) => n.getAsset(card.card_instance_id)?.status === "quarantined"
@@ -600,22 +624,6 @@ export class CollectibleCardDomain {
         return { ...structuredClone(existingReceipt), replayed: true };
       }
 
-      if (this.domainWal) {
-        const admission = this.domainWal.admitOrReplay({
-          operation_id: input.operation_id,
-          intent_hash: intentHash,
-          bound_assets: [input.pack_id],
-          state: "pack_opening",
-          epoch: 0,
-          operation_type: "pack_open"
-        });
-        if (admission.disposition === "replayed") {
-          const rec = this.packReceipts.get(input.operation_id);
-          if (!rec) throw new ConflictError("Pack open receipt missing on replay.");
-          return { ...structuredClone(rec), replayed: true };
-        }
-      }
-
       const pack = this.packs.get(input.pack_id);
       if (!pack) {
         throw new NotFoundError("Pack not found.", { pack_id: input.pack_id });
@@ -689,6 +697,23 @@ export class CollectibleCardDomain {
         grantedCards.push(card);
       }
 
+      if (this.domainWal) {
+        const admission = this.domainWal.admitOrReplay({
+          operation_id: input.operation_id,
+          intent_hash: intentHash,
+          bound_assets: [input.pack_id, ...grantedCards.map(c => c.card_instance_id)],
+          state: "pack_opening",
+          epoch: 0,
+          operation_type: "pack_open",
+          metadata: { pack_id: input.pack_id }
+        });
+        if (admission.disposition === "replayed") {
+          const rec = this.packReceipts.get(input.operation_id);
+          if (!rec) throw new ConflictError("Pack open receipt missing on replay.");
+          return { ...structuredClone(rec), replayed: true };
+        }
+      }
+
       if (input.simulate_lost_ack) {
         const affected = [pack.pack_id, ...grantedCards.map((c) => c.card_instance_id)];
         pack.status = "quarantined";
@@ -710,58 +735,85 @@ export class CollectibleCardDomain {
         });
       }
 
-      // Apply pack consumption & card grants atomically
-      const consumedPack: CardPackRecord = {
-        ...pack,
-        status: "consumed",
-        version: pack.version + 1
-      };
-      this.persistPack(consumedPack);
+      // Journal every effect; an interrupted prefix stays quarantined.
+      try {
+        const consumedPack: CardPackRecord = {
+          ...pack,
+          status: "consumed",
+          version: pack.version + 1
+        };
+        this.persistPack(consumedPack);
 
-      for (const card of grantedCards) {
-        shard.seedAsset({
-          asset_id: card.card_instance_id,
-          owner_id: card.owner_id,
+        for (const card of grantedCards) {
+          shard.seedAsset({
+            asset_id: card.card_instance_id,
+            owner_id: card.owner_id,
+            epoch: 0,
+            metadata: { card_def_id: card.card_def_id, catalog_version: card.catalog_version }
+          });
+          this.mintedIds.add(card.card_instance_id);
+          this.domainWal?.appendCheckpoint(NS_MINTED, card.card_instance_id, {
+            card_instance_id: card.card_instance_id
+          });
+          this.seedLedgerRecord(card);
+          this.persistCard(card);
+        }
+
+        const receipt: PackOpenReceipt = {
+          receipt_id: `pack_rcpt_${computeSha256Hex({ operation_id: input.operation_id, pack_id: pack.pack_id }).slice(0, 16)}`,
+          operation_id: input.operation_id,
+          pack_id: pack.pack_id,
+          owner_id: input.owner_id,
+          shard_id: input.shard_id,
+          seed_digest: computeSha256Hex(input.seed),
+          granted_cards: structuredClone(grantedCards),
+          opened_at: openedAt,
+          replayed: false
+        };
+
+        this.domainWal?.appendCheckpoint(
+          NS_PACK_RECEIPT,
+          input.operation_id,
+          receipt as unknown as Record<string, unknown>
+        );
+        this.domainWal?.commitReceipt({
+          receipt_id: receipt.receipt_id,
+          operation_id: input.operation_id,
+          intent_hash: intentHash,
+          bound_assets: [pack.pack_id, ...grantedCards.map(c => c.card_instance_id)],
+          outcome: "pack_opened",
           epoch: 0,
-          metadata: { card_def_id: card.card_def_id, catalog_version: card.catalog_version }
+          payload: { granted_ids: grantedCards.map((c) => c.card_instance_id) }
         });
-        this.mintedIds.add(card.card_instance_id);
-        this.domainWal?.appendCheckpoint(NS_MINTED, card.card_instance_id, {
-          card_instance_id: card.card_instance_id
-        });
-        this.seedLedgerRecord(card);
-        this.persistCard(card);
+
+        this.packReceipts.set(input.operation_id, structuredClone(receipt));
+        return structuredClone(receipt);
+      } catch (err) {
+        // Do not treat an uncertain write as a rollback, even when the caller catches it.
+        const reason = "Pack opening interrupted; restart and reconcile required.";
+        this.packs.set(pack.pack_id, { ...pack, status: "quarantined", quarantine_reason: reason });
+        const affected = [pack.pack_id, ...grantedCards.map(c => c.card_instance_id)];
+        for (const card of grantedCards) {
+          const existing = this.cards.get(card.card_instance_id);
+          if (existing) this.cards.set(card.card_instance_id, { ...existing, lock_state: "quarantined", quarantine_reason: reason });
+        }
+        for (const card of grantedCards) {
+          const lrec = await this.ledger.get(card.card_instance_id);
+          if (lrec?.state.status === "active") {
+            await this.ledger.mutate(card.card_instance_id, `${input.operation_id}:quarantine:${card.card_instance_id}`,
+              rec => ({ ...rec, state: { ...rec.state, status: "locked", state_reason: reason } }));
+          }
+          if (shard.getAsset(card.card_instance_id)) {
+            shard.quarantineAsset({ asset_id: card.card_instance_id, transfer_id: input.operation_id,
+              reason, stage: "pack_commit_interrupted" });
+          }
+        }
+        if (this.domainWal && !this.domainWal.isLogQuarantined() && !this.domainWal.getReceipt(input.operation_id)) {
+          this.domainWal.quarantineOperation({ operation_id: input.operation_id, intent_hash: intentHash,
+            bound_assets: affected, reason, stage: "pack_commit_interrupted", epoch: 0 });
+        }
+        throw err;
       }
-
-      const receipt: PackOpenReceipt = {
-        receipt_id: `pack_rcpt_${computeSha256Hex({ operation_id: input.operation_id, pack_id: pack.pack_id }).slice(0, 16)}`,
-        operation_id: input.operation_id,
-        pack_id: pack.pack_id,
-        owner_id: input.owner_id,
-        shard_id: input.shard_id,
-        seed_digest: computeSha256Hex(input.seed),
-        granted_cards: structuredClone(grantedCards),
-        opened_at: openedAt,
-        replayed: false
-      };
-
-      this.packReceipts.set(input.operation_id, structuredClone(receipt));
-      this.domainWal?.appendCheckpoint(
-        NS_PACK_RECEIPT,
-        input.operation_id,
-        receipt as unknown as Record<string, unknown>
-      );
-      this.domainWal?.commitReceipt({
-        receipt_id: receipt.receipt_id,
-        operation_id: input.operation_id,
-        intent_hash: intentHash,
-        bound_assets: [pack.pack_id],
-        outcome: "pack_opened",
-        epoch: 0,
-        payload: { granted_ids: grantedCards.map((c) => c.card_instance_id) }
-      });
-
-      return structuredClone(receipt);
     });
   }
 
@@ -772,24 +824,26 @@ export class CollectibleCardDomain {
     resolution: "rollback_verified";
   }): Promise<CardPackRecord> {
     return this.serial(async () => {
+      if (!input.reconciled_by || !input.reconciliation_ref || (input.resolution !== "rollback_verified")) {
+        throw new ValidationError("Explicit reconciliation identity, reference, and valid resolution are required.");
+      }
       const op = this.domainWal?.getOperationRecord(input.operation_id);
-      if (this.domainWal && this.domainWal.isOperationQuarantined(input.operation_id)) {
-        this.domainWal.reconcileQuarantine({
-          operation_id: input.operation_id,
-          reconciled_by: input.reconciled_by,
-          reconciliation_ref: input.reconciliation_ref,
-          resolution: input.resolution
-        });
+      if (!this.domainWal || !op || op.operation_type !== "pack_open" ||
+          !this.domainWal.isOperationQuarantined(input.operation_id) || this.domainWal.getReceipt(input.operation_id)) {
+        throw new ConflictError("Pack operation is not an unresolved quarantined opening.");
       }
-      const packId = op?.bound_assets[0];
-      if (!packId) {
-        throw new NotFoundError("No quarantined pack found for operation_id.", {
-          operation_id: input.operation_id
+      const packIds = op.bound_assets.filter(id => this.packs.has(id));
+      if (packIds.length !== 1) throw new ConflictError("Cannot establish quarantined pack identity.");
+      const packId = packIds[0]!;
+      const pack = this.packs.get(packId)!;
+      const grants = op.bound_assets.filter(id => id !== packId);
+      const provenancedGrant = [...this.cards.values()].some(card =>
+        card.provenance.some(entry => entry.origin_type === "pack_open" && entry.operation_id === input.operation_id));
+      if (pack.status !== "quarantined" || this.domainWal.getCheckpoint(NS_PACK, packId)?.status === "consumed" || provenancedGrant || grants.some(id => this.mintedIds.has(id) || this.cards.has(id) ||
+          [...this.shardNodes.values()].some(node => node.getAsset(id) !== null))) {
+        throw new ConflictError("Partial grants or consumption require forensic reconciliation; rollback not established.", {
+          reconciliation_required: true, quarantined: true
         });
-      }
-      const pack = this.packs.get(packId);
-      if (!pack) {
-        throw new NotFoundError("Pack not found for reconciliation.", { pack_id: packId });
       }
       const restored: CardPackRecord = {
         ...pack,
@@ -798,6 +852,10 @@ export class CollectibleCardDomain {
       };
       delete restored.quarantine_reason;
       this.persistPack(restored);
+      this.domainWal.reconcileQuarantine({
+        operation_id: input.operation_id, reconciled_by: input.reconciled_by,
+        reconciliation_ref: input.reconciliation_ref, resolution: input.resolution
+      });
       return structuredClone(restored);
     });
   }
@@ -856,7 +914,7 @@ export class CollectibleCardDomain {
             operation_id: input.operation_id
           });
         }
-        if (existingTrade.status === "quarantined") {
+        if (existingTrade.status === "quarantined" || this.domainWal?.isOperationQuarantined(input.operation_id)) {
           throw new ConflictError("Trade is quarantined across restart; explicit reconciliation required.", {
             operation_id: input.operation_id,
             quarantined: true,
@@ -935,6 +993,15 @@ export class CollectibleCardDomain {
         throw err;
       }
 
+      const pendingTrade: CardTradeReceipt = {
+        receipt_id: `trade_quar_${computeSha256Hex({ operation_id: input.operation_id }).slice(0, 16)}`,
+        operation_id: input.operation_id, shard_id: input.shard_id, status: "quarantined",
+        party_a_id: input.party_a.player_id, party_b_id: input.party_b.player_id,
+        party_a_offered: offeredA, party_b_offered: offeredB, transition_ids: [],
+        completed_at: nowIso(), replayed: false, quarantine_reason: "Trade not yet committed."
+      };
+      this.domainWal?.appendCheckpoint(NS_TRADE_INTENT, input.operation_id,
+        pendingTrade as unknown as Record<string, unknown>);
       const transitionIds: string[] = [];
       let prepAId: string | undefined;
       let prepBId: string | undefined;
@@ -1076,7 +1143,6 @@ export class CollectibleCardDomain {
           replayed: false
         };
 
-        this.tradeReceipts.set(input.operation_id, structuredClone(receipt));
         this.domainWal?.appendCheckpoint(
           NS_TRADE,
           input.operation_id,
@@ -1091,10 +1157,16 @@ export class CollectibleCardDomain {
           epoch: 0
         });
 
+        this.tradeReceipts.set(input.operation_id, structuredClone(receipt));
         return structuredClone(receipt);
       } catch (err) {
         // Fail closed: freeze all affected cards in QUARANTINE across restarts!
         const reason = err instanceof Error ? err.message : String(err);
+        // Freeze the entire group in memory before another persistence attempt can fail.
+        for (const cardId of allCards) {
+          const current = this.cards.get(cardId);
+          if (current) this.cards.set(cardId, { ...current, lock_state: "quarantined", quarantine_reason: reason });
+        }
         for (const cardId of allCards) {
           const cur = this.cards.get(cardId);
           if (cur) {
@@ -1171,6 +1243,9 @@ export class CollectibleCardDomain {
     reconciliation_ref: string;
   }): Promise<CardTradeReceipt> {
     return this.serial(async () => {
+      if (!input.reconciled_by || !input.reconciliation_ref || (input.resolution !== "rollback_verified" && input.resolution !== "commit_verified")) {
+        throw new ValidationError("Explicit reconciliation identity, reference, and valid resolution are required.");
+      }
       const trade = this.tradeReceipts.get(input.operation_id);
       if (!trade) {
         throw new NotFoundError("Trade record not found for reconciliation.", {
@@ -1185,8 +1260,17 @@ export class CollectibleCardDomain {
       const shardNode = this.handoff.getShard(trade.shard_id);
       const now = nowIso();
 
+      // Recover transition IDs from durable change-ID bindings even if receipt was never written.
+      if (this.domainWal && !this.domainWal.isOperationQuarantined(input.operation_id)) {
+        throw new ConflictError("Trade is not quarantined in the durable domain log.");
+      }
+      const tids = new Set(trade.transition_ids);
+      for (const leg of ["prepA", "prepB"]) {
+        const tr = await this.fsm.getStore().findByChangeId(`${input.operation_id}:${leg}`);
+        if (tr) tids.add(tr.transition_id);
+      }
       // Release any remaining FSM transitions if still prepared/committed
-      for (const tid of trade.transition_ids) {
+      for (const tid of tids) {
         const st = await this.fsm.getStore().get(tid);
         if (st && (st.status === "prepared" || st.status === "committed")) {
           try {
@@ -1228,27 +1312,6 @@ export class CollectibleCardDomain {
             }
           }
         }
-      }
-
-      if (this.domainWal && this.domainWal.isOperationQuarantined(input.operation_id)) {
-        const opRec = this.domainWal.getOperationRecord(input.operation_id);
-        this.domainWal.reconcileQuarantine({
-          operation_id: input.operation_id,
-          reconciled_by: input.reconciled_by,
-          reconciliation_ref: input.reconciliation_ref,
-          resolution: input.resolution,
-          ...(input.resolution === "commit_verified" && opRec
-            ? {
-                receipt: {
-                  receipt_id: `trade_rec_${computeSha256Hex({ operation_id: input.operation_id }).slice(0, 16)}`,
-                  intent_hash: opRec.intent_hash,
-                  bound_assets: allCards,
-                  outcome: "trade_reconciled_confirmed",
-                  epoch: 0
-                }
-              }
-            : {})
-        });
       }
 
       const finalizeCard = async (
@@ -1318,12 +1381,33 @@ export class CollectibleCardDomain {
         replayed: false
       };
       delete reconciledReceipt.quarantine_reason;
-      this.tradeReceipts.set(input.operation_id, structuredClone(reconciledReceipt));
       this.domainWal?.appendCheckpoint(
         NS_TRADE,
         input.operation_id,
         reconciledReceipt as unknown as Record<string, unknown>
       );
+      if (this.domainWal && this.domainWal.isOperationQuarantined(input.operation_id)) {
+        const opRec = this.domainWal.getOperationRecord(input.operation_id);
+        this.domainWal.reconcileQuarantine({
+          operation_id: input.operation_id,
+          reconciled_by: input.reconciled_by,
+          reconciliation_ref: input.reconciliation_ref,
+          resolution: input.resolution,
+          ...(input.resolution === "commit_verified" && opRec
+            ? {
+                receipt: {
+                  receipt_id: `trade_rec_${computeSha256Hex({ operation_id: input.operation_id }).slice(0, 16)}`,
+                  intent_hash: opRec.intent_hash,
+                  bound_assets: allCards,
+                  outcome: "trade_reconciled_confirmed",
+                  epoch: 0
+                }
+              }
+            : {})
+        });
+      }
+
+      this.tradeReceipts.set(input.operation_id, structuredClone(reconciledReceipt));
       return structuredClone(reconciledReceipt);
     });
   }
@@ -1642,6 +1726,15 @@ export class CollectibleCardDomain {
     let escrowed = 0;
     let quarantined = 0;
 
+    const ledger = new Map(this.ledger.snapshot().map(rec => [rec.asset_id, rec]));
+    const allIds = new Set([...this.cards.keys(), ...ledger.keys(),
+      ...shards.flatMap(node => node.listAssets().map(rec => rec.asset_id))]);
+    for (const cardId of allIds) {
+      if (!this.mintedIds.has(cardId)) {
+        return { conserved: false, total_minted: this.mintedIds.size, active_count: 0, escrowed_count: 0,
+          quarantined_count: 0, live_or_frozen_count: 0, violation_reason: `Unregistered card inventory '${cardId}'.` };
+      }
+    }
     for (const cardId of this.mintedIds) {
       const card = this.cards.get(cardId);
       if (!card) {
@@ -1656,6 +1749,16 @@ export class CollectibleCardDomain {
         };
       }
 
+      const lrec = ledger.get(cardId);
+      const activeCustody = shards.flatMap(node => node.listAssets()).find(rec => rec.asset_id === cardId && rec.status === "active");
+      if (!lrec || lrec.owner.owner_id !== card.owner_id ||
+          (card.lock_state === "quarantined" && (activeCustody || lrec.state.status === "active")) ||
+          (card.lock_state === "active" && (!activeCustody || activeCustody.owner_id !== card.owner_id ||
+          lrec.state.status !== "active" || activeCustody.fencing_epoch !== card.fencing_epoch))) {
+        return { conserved: false, total_minted: this.mintedIds.size, active_count: active, escrowed_count: escrowed,
+          quarantined_count: quarantined, live_or_frozen_count: active + escrowed + quarantined,
+          violation_reason: `Card ownership/epoch mismatch for '${cardId}'.` };
+      }
       const shardReport = verifyAssetConservation(shards, cardId);
       if (!shardReport.conserved) {
         return {

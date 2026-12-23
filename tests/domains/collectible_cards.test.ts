@@ -1,7 +1,7 @@
 // Copyright (c) Don Michael Feeney Jr. Licensed under the MIT License.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, statSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -558,4 +558,95 @@ test("Track C: lost-ack pack opening quarantines across restart until reconciled
     assert.equal(restarted.verifyTotalSupplyConservation().total_minted, 11);
     assert.equal(restarted.verifyTotalSupplyConservation().conserved, true);
   });
+});
+
+// Record actual durable prefixes at a chosen write boundary, then restore them
+// after fault unwinding. This models a process crash, not merely a caught exception.
+function prefixSnapshot(dir: string): Map<string, number> {
+  return new Map(readdirSync(dir).filter(name => name.endsWith(".jsonl"))
+    .map(name => [name, statSync(join(dir, name)).size]));
+}
+function restorePrefix(dir: string, snap: Map<string, number>): void {
+  for (const name of readdirSync(dir).filter(n => n.endsWith(".jsonl"))) {
+    if (snap.has(name)) truncateSync(join(dir, name), snap.get(name)!);
+    else rmSync(join(dir, name));
+  }
+}
+
+test("Track C: each persisted pack prefix remains withheld after restart", async () => {
+  for (const namespace of ["cc_pack", "cc_minted_ids", "cc_card", "cc_pack_receipt"]) {
+    await withTempDir(async dir => {
+      const d = setupDomain(dir);
+      const input = { operation_id: "op_cut_pack", pack_id: "pack_crash", owner_id: "alice",
+        shard_id: "sid_alpha", seed: "cut" };
+      d.grantPack({ ...input, card_count: 3, candidate_def_ids: [SAMPLE_DEFS[0]!.card_def_id] });
+      let snapshot: Map<string, number> | undefined;
+      d.getWal()!.setFaultHooks({ afterFsyncBeforeAck: envelope => {
+        if (!snapshot && envelope.payload.kind === "checkpoint" &&
+            envelope.payload.checkpoint.namespace === namespace) {
+          snapshot = prefixSnapshot(dir);
+          throw new Error("simulated process interruption");
+        }
+      } });
+      await assert.rejects(d.openPack(input));
+      assert.ok(snapshot, namespace);
+      restorePrefix(dir, snapshot);
+      const restarted = setupDomain(dir);
+      assert.equal(restarted.getPack(input.pack_id)?.status, "quarantined", namespace);
+      assert.equal(restarted.getPlayerCollection("alice").total_active_cards, 0, namespace);
+      assert.ok(restarted.getShardNode("sid_alpha").listAssets().every(asset => asset.status !== "active"));
+      await assert.rejects(restarted.reconcilePackOpen({ operation_id: input.operation_id, resolution: "rollback_verified",
+        reconciled_by: "operator", reconciliation_ref: "insufficient" }), ConflictError);
+      await assert.rejects(restarted.openPack({ ...input, operation_id: "different" }), ConflictError);
+    });
+  }
+});
+
+test("Track C: restart after first persisted trade ownership change can restore either verified resolution", async () => {
+  for (const resolution of ["commit_verified", "rollback_verified"] as const) {
+    await withTempDir(async dir => {
+      const d = setupDomain(dir);
+      for (const [id, owner] of [["card_a", "alice"], ["card_b", "bob"]] as const) {
+        d.mintCardCopy({ operation_id: "mint_" + id, card_instance_id: id, owner_id: owner,
+          shard_id: "sid_alpha", card_def_id: SAMPLE_DEFS[0]!.card_def_id });
+      }
+      let snapshot: Map<string, number> | undefined;
+      d.getWal()!.setFaultHooks({ afterFsyncBeforeAck: envelope => {
+        if (!snapshot && envelope.payload.kind === "checkpoint" &&
+            envelope.payload.checkpoint.namespace === "cc_card" &&
+            envelope.payload.checkpoint.data.owner_id === "bob" &&
+            envelope.payload.checkpoint.record_id === "card_a") {
+          snapshot = prefixSnapshot(dir);
+          throw new Error("simulated process interruption");
+        }
+      } });
+      await assert.rejects(d.executeTrade({ operation_id: "trade_partial", shard_id: "sid_alpha",
+        party_a: { player_id: "alice", offered_card_ids: ["card_a"], authorized: true },
+        party_b: { player_id: "bob", offered_card_ids: ["card_b"], authorized: true } }));
+      assert.ok(snapshot);
+      restorePrefix(dir, snapshot);
+      const restarted = setupDomain(dir);
+      assert.equal(restarted.getPlayerCollection("alice").total_active_cards, 0);
+      assert.equal(restarted.getPlayerCollection("bob").total_active_cards, 0);
+      await restarted.reconcileTrade({ operation_id: "trade_partial", resolution,
+        reconciled_by: "operator", reconciliation_ref: "verified_fixture" });
+      const recovered = setupDomain(dir);
+      assert.equal(recovered.getCard("card_a")?.owner_id, resolution === "commit_verified" ? "bob" : "alice");
+      assert.equal(recovered.getCard("card_b")?.owner_id, resolution === "commit_verified" ? "alice" : "bob");
+      assert.equal(recovered.verifyTotalSupplyConservation().conserved, true);
+    });
+  }
+});
+
+test("Track C: independent inventory oracle rejects orphan custody and mismatched owner", async () => {
+  const d = setupDomain();
+  const card = d.mintCardCopy({ operation_id: "mint_a", card_instance_id: "card_a", owner_id: "alice",
+    shard_id: "sid_alpha", card_def_id: SAMPLE_DEFS[0]!.card_def_id });
+  assert.equal(d.verifyTotalSupplyConservation().conserved, true);
+  d.getShardNode("sid_alpha").updateActiveOwner(card.card_instance_id, "alice", "bob");
+  assert.equal(d.verifyTotalSupplyConservation().conserved, false);
+  d.getShardNode("sid_alpha").updateActiveOwner(card.card_instance_id, "bob", "alice");
+  assert.equal(d.verifyTotalSupplyConservation().conserved, true);
+  d.getShardNode("sid_beta").seedAsset({ asset_id: "orphan", owner_id: "alice", epoch: 0 });
+  assert.equal(d.verifyTotalSupplyConservation().conserved, false);
 });

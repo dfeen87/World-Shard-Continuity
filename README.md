@@ -76,7 +76,7 @@ Version **4.3.0 — Restart-Durable Handoff & Collectible Cards (D2)** builds on
 
 - **Track A (WAL Durability):** append-only `fsyncSync`-aware JSONL WAL (`WalDurabilityLog`) with SHA-256 hash chaining, deterministic startup recovery (`recoverFromLog(...)`), torn-tail/tamper quarantine, cross-restart quarantine of ambiguous/in-flight ops, conflicting `operation_id` rejection, and `WalTransitionStore`.
 - **Track B (Cross-Shard Escrow & Handoff):** two-shard transfer state machine (`PREPARE_ESCROW` → `HANDOFF_COMMIT` → `FINALIZE_RELEASE` \| `QUARANTINE`) with monotonic fencing epochs, escrow receipt digests, asset conservation enforcement, and Track A WAL restart recovery.
-- **Track C (`Collectible Cards` D2):** executable D2 reference module (`CollectibleCardDomain`) featuring unique card copy ownership, deterministic caller-seeded pack opening, atomic escrow-locked trades, and Track B cross-shard transfers, while the remaining six domains remain `D1 — Specified`.
+- **Track C (`Collectible Cards` D2):** executable D2 reference module (`CollectibleCardDomain`) featuring unique card copy ownership, deterministic caller-seeded pack opening, escrow-locked trades with bounded restart reconciliation, and Track B cross-shard transfers, while the remaining six domains remain `D1 — Specified`.
 
 See the [release changelog](CHANGELOG.md) and [v4.3.0 qualification record](docs/v4.3.0-qualification.md) for verified test counts, conservation assertions, and remaining boundaries.
 

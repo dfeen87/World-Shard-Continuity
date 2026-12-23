@@ -2,7 +2,7 @@
 
 - **Domain ID:** `collectible_cards`
 - **Maturity:** D2 — Executable Reference
-- **Claim scope:** Persistent game-only card collections, provenance, deterministic seeded pack rewards, atomic escrow-locked trades, and cross-shard card transfer continuity.
+- **Claim scope:** Persistent game-only card collections, provenance, deterministic seeded pack rewards, escrow-locked trades with bounded restart reconciliation, and cross-shard card transfer continuity.
 
 ## 1. Purpose and intended application
 
@@ -11,6 +11,8 @@ Support original digital card-collection games in which the player retains their
 ## 2. Current implementation maturity
 
 **Verified D2 executable reference:** [`CollectibleCardDomain`](../../src/domains/collectible_cards/card_domain.ts) and [card types](../../src/domains/collectible_cards/types.ts) provide an executable reference implementation built strictly on top of the shared `InMemoryEconomyLedger`, `EscrowService`, and `ShardTransitionFSM`, combined with [Track A WAL durability](../../src/adapters/wal_durability.ts) (`WalDurabilityLog`, `WalTransitionStore`) and [Track B cross-shard escrow handoff](../../src/handoff/cross_shard_escrow.ts) (`ShardCustodyNode`, `CrossShardEscrowProtocol`). Verified by [domain qualification tests](../../tests/domains/collectible_cards.test.ts). See the [registry](../DOMAIN_REGISTRY.md) and [v4.3.0 qualification record](../../docs/v4.3.0-qualification.md).
+
+**Corrective qualification:** Incomplete openings are frozen until recovery; rollback requires absence of durable consumption and grant evidence. Trade restart recovery and inventory checks are bounded local reference results, not atomic visibility across separately accessed runtime components.
 
 **Remaining D3/D4 boundaries:** Local single-host WAL durability and simulated two-shard fencing-epoch protocol; no distributed atomic settlement across independent physical hosts, external authentication provider, or playable UI demonstration.
 
@@ -83,7 +85,7 @@ Life Simulation or Open World may display a collection; Narrative Adventure may 
 
 ## 11. Future implementation milestones
 
-- D2 (**Completed in v4.3.0**): Executable [`CollectibleCardDomain`](../../src/domains/collectible_cards/card_domain.ts) adapter with definition/copy separation (`CC-01`), deterministic caller-seeded pack opening (`CC-02`), atomic escrow-locked trades with lost-ack quarantine & restart recovery (`CC-03`), cross-shard transfers via Track B fencing epochs, and derived read-only collection views (`CC-04`).
+- D2 (**Completed in v4.3.0**): Executable [`CollectibleCardDomain`](../../src/domains/collectible_cards/card_domain.ts) adapter with definition/copy separation (`CC-01`), deterministic caller-seeded pack opening (`CC-02`), escrow-locked trades with bounded restart reconciliation with lost-ack quarantine & restart recovery (`CC-03`), cross-shard transfers via Track B fencing epochs, and derived read-only collection views (`CC-04`).
 - D3: expand cross-domain isolation checks and hosted multi-node qualification before reliance.
 - D4: demonstrate an original card-collection prototype that rebuilds the same collection after reconnect, preserves legitimate duplicate copies and recovers an authorized interrupted reward or transfer.
 

@@ -9,9 +9,10 @@ import {
   openSync,
   readFileSync,
   truncateSync,
+  unlinkSync,
   writeSync
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { ConflictError, NotFoundError, ValidationError } from "../core/errors.js";
 import { nowIso } from "../core/time.js";
 import type { ShardTransition } from "../core/transition/types.js";
@@ -111,6 +112,8 @@ export interface WalEnvelope {
 export interface WalFaultHooks {
   beforeWrite?: (envelope: WalEnvelope) => void;
   beforeFsync?: (envelope: WalEnvelope) => void;
+  /** Test-only limit on each write request; zero simulates no write progress. */
+  writeChunkLimit?: (envelope: WalEnvelope, remaining: number) => number | undefined;
   afterFsyncBeforeAck?: (envelope: WalEnvelope) => void;
   /**
    * Simulates a torn tail write by writing only the first N bytes of the serialized
@@ -712,7 +715,7 @@ export class WalDurabilityLog {
         ? { quarantineInFlightOnRestart: options.quarantineInFlightOnRestart }
         : {})
     });
-    return new WalDurabilityLog(logPath, recovery, options);
+    return new WalDurabilityLog(resolve(logPath), recovery, options);
   }
 
   setFaultHooks(hooks: WalFaultHooks | undefined): void {
@@ -838,7 +841,94 @@ export class WalDurabilityLog {
     }
   }
 
+  /**
+   * One cooperating writer per WAL path, including between Node processes.
+   * A crash can leave a lock file; it must be removed only after an operator
+   * establishes the prior writer has stopped and inspects the WAL. No PID
+   * guessing, timeout-based stealing, or network-filesystem guarantee.
+   */
+  private withWriterLock<T>(fn: () => T): T {
+    mkdirSync(dirname(this.logPath), { recursive: true });
+    const lockPath = this.logPath + ".writer-lock";
+    let lockFd: number;
+    try {
+      lockFd = openSync(lockPath, "wx");
+    } catch {
+      throw new ConflictError("WAL writer lock unavailable; stop other writers or reconcile stale lock offline.", {
+        reconciliation_required: true,
+        quarantined: true
+      });
+    }
+    try {
+      // A second open handle may have recovered an earlier chain head.
+      // Do not append against its stale in-memory sequence or truncate a
+      // changed file. Same-path POSIX append/truncate writers must cooperate.
+      const bytes = existsSync(this.logPath) ? readFileSync(this.logPath) : Buffer.alloc(0);
+      const expectedLength = this.recovery.validByteLength +
+        (this.recovery.corruption?.tornBytes ?? 0);
+      let actualHash = GENESIS_WAL_HASH;
+      if (this.recovery.validByteLength > 0 && bytes.length >= this.recovery.validByteLength) {
+        const end = this.recovery.validByteLength - 1;
+        const start = end > 0 ? bytes.lastIndexOf(0x0a, end - 1) + 1 : 0;
+        try {
+          actualHash = (JSON.parse(bytes.subarray(start, end).toString("utf8")) as WalEnvelope).entry_hash;
+        } catch {
+          actualHash = "";
+        }
+      }
+      if (bytes.length !== expectedLength || actualHash !== this.recovery.lastValidHash) {
+        this.markWriteUncertain("WAL changed after this handle recovered; reopen for recovery.");
+        throw new ConflictError("Stale WAL writer handle; reopen for recovery.", {
+          reconciliation_required: true, quarantined: true
+        });
+      }
+      return fn();
+    } finally {
+      try {
+        closeSync(lockFd);
+        unlinkSync(lockPath);
+      } catch {
+        this.markWriteUncertain("WAL writer lock cleanup failed; offline reconciliation required.");
+        throw new ConflictError("WAL writer lock cleanup failed.", {
+          reconciliation_required: true, quarantined: true
+        });
+      }
+    }
+  }
+
+  private markWriteUncertain(reason: string): void {
+    this.recovery.integrityStatus = "corrupted_chain";
+    this.recovery.quarantined = true;
+    this.recovery.corruption = {
+      lineNumber: this.recovery.lastValidSeq + 1,
+      byteOffset: this.recovery.validByteLength,
+      reason,
+      tornBytes: 0
+    };
+  }
+
+  private writeAll(fd: number, data: Buffer, limit: number, envelope: WalEnvelope): void {
+    let offset = 0;
+    while (offset < limit) {
+      const remaining = limit - offset;
+      const requested = this.faultHooks?.writeChunkLimit?.(structuredClone(envelope), remaining) ?? remaining;
+      if (!Number.isSafeInteger(requested) || requested <= 0) {
+        throw new ConflictError("WAL write made no progress.", { reconciliation_required: true });
+      }
+      const count = writeSync(fd, data, offset, Math.min(remaining, requested));
+      if (count <= 0 || count > Math.min(remaining, requested)) {
+        throw new ConflictError("WAL write made invalid progress.", { reconciliation_required: true });
+      }
+      offset += count;
+    }
+  }
+
   private appendEnvelope(kind: WalRecordKind, payload: WalPayload): WalEnvelope {
+    this.assertCleanChainForWrite();
+    return this.withWriterLock(() => this.appendEnvelopeLocked(kind, payload));
+  }
+
+  private appendEnvelopeLocked(kind: WalRecordKind, payload: WalPayload): WalEnvelope {
     this.assertCleanChainForWrite();
 
     const seq = this.recovery.lastValidSeq + 1;
@@ -862,44 +952,50 @@ export class WalDurabilityLog {
     const lineBuf = Buffer.from(JSON.stringify(envelope) + "\n", "utf8");
     const tornLimit = this.faultHooks?.simulateTornWriteBytes?.(structuredClone(envelope));
 
-    const fd = openSync(this.logPath, "a");
     try {
-      if (tornLimit !== undefined) {
-        const clamped = Math.max(1, Math.min(tornLimit, lineBuf.length - 1));
-        writeSync(fd, lineBuf, 0, clamped);
-        if (this.fsyncEnabled) {
-          fsyncSync(fd);
+      const fd = openSync(this.logPath, "a");
+      try {
+        if (tornLimit !== undefined) {
+          const clamped = Math.max(1, Math.min(tornLimit, lineBuf.length - 1));
+          this.writeAll(fd, lineBuf, clamped, envelope);
+          if (this.fsyncEnabled) fsyncSync(fd);
+          throw new ConflictError("Simulated crash during WAL write (torn tail).", {
+            reconciliation_required: true, torn_bytes: clamped, seq
+          });
         }
-        throw new ConflictError("Simulated crash during WAL write (torn tail).", {
-          reconciliation_required: true,
-          torn_bytes: clamped,
-          seq
-        });
+
+        this.writeAll(fd, lineBuf, lineBuf.length, envelope);
+        this.faultHooks?.beforeFsync?.(structuredClone(envelope));
+        if (this.fsyncEnabled) fsyncSync(fd);
+      } finally {
+        closeSync(fd);
       }
 
-      writeSync(fd, lineBuf, 0, lineBuf.length);
-      this.faultHooks?.beforeFsync?.(structuredClone(envelope));
-      if (this.fsyncEnabled) {
-        fsyncSync(fd);
-      }
-    } finally {
-      closeSync(fd);
+      // Update in-memory state only after the complete record is written and
+      // the configured fsync/close boundary succeeds.
+      applyVerifiedEnvelope(envelope, {
+        pendingIntents: this.recovery.pendingIntents,
+        receipts: this.recovery.receipts,
+        receiptsById: this.recovery.receiptsById,
+        quarantines: this.recovery.quarantines,
+        operationRegistry: this.recovery.operationRegistry,
+        transitions: this.recovery.transitions,
+        checkpoints: this.recovery.checkpoints
+      });
+      this.recovery.lastValidSeq = envelope.seq;
+      this.recovery.lastValidHash = envelope.entry_hash;
+      this.recovery.validRecordsReplayed += 1;
+      this.recovery.validByteLength += lineBuf.length;
+    } catch (err) {
+      // Even a fully written line may have an unknown durability outcome.
+      // Never append another sequence from this handle or guess whether the
+      // failed operation committed. A fresh restart must recover disk state.
+      this.markWriteUncertain("Ambiguous WAL write/flush/close; reopen for recovery.");
+      throw new ConflictError("Ambiguous WAL append; reopen for recovery.", {
+        reconciliation_required: true, quarantined: true,
+        seq, cause: err instanceof Error ? err.message : String(err)
+      });
     }
-
-    // Update in-memory state once durable on disk
-    applyVerifiedEnvelope(envelope, {
-      pendingIntents: this.recovery.pendingIntents,
-      receipts: this.recovery.receipts,
-      receiptsById: this.recovery.receiptsById,
-      quarantines: this.recovery.quarantines,
-      operationRegistry: this.recovery.operationRegistry,
-      transitions: this.recovery.transitions,
-      checkpoints: this.recovery.checkpoints
-    });
-    this.recovery.lastValidSeq = envelope.seq;
-    this.recovery.lastValidHash = envelope.entry_hash;
-    this.recovery.validRecordsReplayed += 1;
-    this.recovery.validByteLength += lineBuf.length;
 
     // Optional post-fsync lost-acknowledgement fault injection (record is durable on disk!)
     this.faultHooks?.afterFsyncBeforeAck?.(structuredClone(envelope));
@@ -1216,36 +1312,45 @@ export class WalDurabilityLog {
       throw new NotFoundError("Tail quarantine record not found.");
     }
 
-    // Truncate strictly back to the last verified `\n`-terminated hash-chained record
-    truncateSync(this.logPath, this.recovery.validByteLength);
-    this.recovery.integrityStatus = "clean";
-    delete this.recovery.corruption;
-
-    const reconciledAt = nowIso();
-    const resolution = input.resolution ?? "truncated_torn_tail_and_quarantined_inflight";
-
-    // Materialize any auto-quarantined in-flight intents as durable quarantine_lock entries
-    // before lifting the tail lock so they remain durably quarantined across future restarts.
-    for (const [id, lock] of this.recovery.quarantines.entries()) {
-      if (id !== TAIL_QUARANTINE_ID && id.startsWith("auto_restart_") && lock.status === "quarantined") {
-        this.appendEnvelope("quarantine_lock", { kind: "quarantine_lock", lock: structuredClone(lock) });
+    return this.withWriterLock(() => {
+      // Truncate strictly back to the last verified `\n`-terminated hash-chained record
+      try {
+        truncateSync(this.logPath, this.recovery.validByteLength);
+      } catch {
+        this.markWriteUncertain("Ambiguous WAL truncation; reopen for recovery.");
+        throw new ConflictError("Ambiguous WAL truncation.", {
+          reconciliation_required: true, quarantined: true
+        });
       }
-    }
+      this.recovery.integrityStatus = "clean";
+      delete this.recovery.corruption;
 
-    // If the tail lock was clean of unrelated assets, reconcile the tail marker now
-    this.appendEnvelope("quarantine_reconcile", {
-      kind: "quarantine_reconcile",
-      quarantine_id: TAIL_QUARANTINE_ID,
-      operation_id: tailLock.operation_id,
-      reconciled_at: reconciledAt,
-      reconciled_by: input.reconciled_by,
-      resolution,
-      reconciliation_ref: input.reconciliation_ref
+      const reconciledAt = nowIso();
+      const resolution = input.resolution ?? "truncated_torn_tail_and_quarantined_inflight";
+
+      // Materialize any auto-quarantined in-flight intents as durable quarantine_lock entries
+      // before lifting the tail lock so they remain durably quarantined across future restarts.
+      for (const [id, lock] of this.recovery.quarantines.entries()) {
+        if (id !== TAIL_QUARANTINE_ID && id.startsWith("auto_restart_") && lock.status === "quarantined") {
+          this.appendEnvelopeLocked("quarantine_lock", { kind: "quarantine_lock", lock: structuredClone(lock) });
+        }
+      }
+
+      // If the tail lock was clean of unrelated assets, reconcile the tail marker now
+      this.appendEnvelopeLocked("quarantine_reconcile", {
+        kind: "quarantine_reconcile",
+        quarantine_id: TAIL_QUARANTINE_ID,
+        operation_id: tailLock.operation_id,
+        reconciled_at: reconciledAt,
+        reconciled_by: input.reconciled_by,
+        resolution,
+        reconciliation_ref: input.reconciliation_ref
+      });
+
+      // Recompute active quarantine sets from durable locks
+      this.recomputeQuarantineSets();
+      return structuredClone(this.recovery.quarantines.get(TAIL_QUARANTINE_ID)!);
     });
-
-    // Recompute active quarantine sets from durable locks
-    this.recomputeQuarantineSets();
-    return structuredClone(this.recovery.quarantines.get(TAIL_QUARANTINE_ID)!);
   }
 
   /**
